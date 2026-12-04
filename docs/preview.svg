@@ -1,0 +1,62 @@
+<svg width="640" height="300" viewBox="0 0 640 300" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="导入缺陷列表，每个缺陷在独立的本地 Git worktree 中修复，右侧审查代码差异后合并">
+  <!-- Left: the imported defect list. -->
+  <g>
+    <rect x="40" y="60" width="180" height="180" rx="14" fill="#FFFFFF" stroke="#D6DEEB" stroke-width="2" />
+    <clipPath id="bugfix_pv_card">
+      <rect x="41" y="61" width="178" height="178" rx="13" />
+    </clipPath>
+    <g clip-path="url(#bugfix_pv_card)">
+      <rect x="41" y="61" width="178" height="34" fill="#EAF1FB" />
+      <rect x="58" y="72" width="70" height="9" rx="4.5" fill="#9FB6D6" />
+      <circle cx="68" cy="124" r="8" fill="#4CC38A" />
+      <path d="M64.4 124.2 67 126.8 71.8 121.4" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+      <rect x="86" y="119" width="108" height="9" rx="4.5" fill="#C9D6E8" />
+      <circle cx="68" cy="154" r="8" fill="#4CC38A" />
+      <path d="M64.4 154.2 67 156.8 71.8 151.4" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+      <rect x="86" y="149" width="88" height="9" rx="4.5" fill="#C9D6E8" />
+      <circle cx="68" cy="184" r="8" fill="#F0B429" />
+      <rect x="86" y="179" width="100" height="9" rx="4.5" fill="#C9D6E8" />
+      <circle cx="68" cy="214" r="8" fill="#C9D6E8" />
+      <rect x="86" y="209" width="72" height="9" rx="4.5" fill="#C9D6E8" />
+    </g>
+  </g>
+  <!-- Arrow: import into the isolated fixer. -->
+  <path d="M230 150H262" stroke="#8FA6C4" stroke-width="3" stroke-linecap="round" />
+  <path d="M256 142 266 150 256 158" stroke="#8FA6C4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Middle: one local worktree fixing one defect. -->
+  <g>
+    <rect x="272" y="100" width="96" height="100" rx="22" fill="url(#bugfix_pv_blue)" />
+    <g stroke="#FFFFFF" stroke-width="4" stroke-linecap="round">
+      <path d="M308 124V176" />
+      <path d="M308 132c0 14 24 14 24 10v-6" />
+    </g>
+    <circle cx="308" cy="122" r="8" fill="#FFFFFF" />
+    <circle cx="332" cy="180" r="8" fill="#FFFFFF" />
+    <circle cx="332" cy="140" r="8" fill="#FFFFFF" />
+    <g transform="translate(348 178) rotate(-30)">
+      <circle cx="0" cy="0" r="9" stroke="#FFFFFF" stroke-width="4" fill="none" />
+      <path d="M6 6 14 14" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" />
+    </g>
+  </g>
+  <!-- Arrow: review the comparison. -->
+  <path d="M378 150H410" stroke="#8FA6C4" stroke-width="3" stroke-linecap="round" />
+  <path d="M404 142 414 150 404 158" stroke="#8FA6C4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Right: the reviewed diff with a passing check. -->
+  <g>
+    <rect x="420" y="60" width="180" height="180" rx="14" fill="#1F2430" />
+    <rect x="440" y="80" width="60" height="8" rx="4" fill="#5A6478" />
+    <rect x="440" y="108" width="52" height="9" rx="4.5" fill="#4CC38A" />
+    <rect x="440" y="130" width="120" height="9" rx="4.5" fill="#C4574B" />
+    <rect x="440" y="152" width="96" height="9" rx="4.5" fill="#4CC38A" />
+    <rect x="440" y="174" width="112" height="9" rx="4.5" fill="#8FA6C4" />
+    <rect x="440" y="196" width="80" height="9" rx="4.5" fill="#8FA6C4" />
+    <circle cx="566" cy="206" r="18" fill="#4CC38A" />
+    <path d="M558 206.4 563.8 212.2 574.4 200.6" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+  <defs>
+    <linearGradient id="bugfix_pv_blue" x1="320" y1="100" x2="320" y2="200" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#69B9FF" />
+      <stop offset="1" stop-color="#324DE2" />
+    </linearGradient>
+  </defs>
+</svg>

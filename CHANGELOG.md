@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0
+
+Initial public release of `dsh-git-bugfix`:
+
+- **Import & Editing**: Excel (`.xlsx`), CSV (`.csv`, UTF-8 & GB18030), and plain text import (`Replace` / `Append` modes), inline defect description editing (`editDefect`), and `Ctrl+V` screenshot paste with automatic temporary attachment cleanup (zero local accumulation) and graceful non-vision fallback.
+- **Isolated Local Worktrees**: Every defect runs in an isolated temporary worktree under `.dsh-git-bugfix/worktrees/` branched from the selected base branch, with `.git/info/exclude` protection and runtime blocking of `git push` / `fetch` / `pull`.
+- **Single Local `bugfix/*` Branch & AI Conflict Resolution**: Automatic templated commits, `cherry-pick` integration, conflict file preview (`<<<<<<< / ======= / >>>>>>>`), AI conflict resolution with optional user guidance, automatic queue drain, `git merge --no-ff` back to the base branch, and per-defect branch cleanup.
+- **Queue & Progress Controls**: Withdraw & re-fix (`withdraw`), discard, clear list, live progress (`activity`) with mid-run steering (`continueFix`), pause for clarification (`needs_input`), and compact handled cards.

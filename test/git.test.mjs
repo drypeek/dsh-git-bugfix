@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  abortCherryPick,
+  applyFixCommit,
+  branchState,
+  changedFiles,
+  commitAll as commitWorktree,
+  conflictedFiles,
+  createWorktree,
+  deleteBranch,
+  ensureLocalExclude,
+  fileDiff,
+  git,
+  listWorktrees,
+  pendingOperation,
+  removeWorktree,
+  resolveRepo,
+  worktreeStatus,
+} from '../lib/git.js'
+import { commitAll, makeRepo, run } from './helpers.mjs'
+
+test('resolveRepo finds the repository root and branch', async () => {
+  const repo = await makeRepo('resolve')
+  try {
+    const info = await resolveRepo(join(repo.path))
+    assert.equal(info.root, repo.path)
+    assert.equal(info.branch, 'main')
+    assert.match(info.head, /^[0-9a-f]{40}$/)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('a fix worktree stays invisible to the main git status', async () => {
+  const repo = await makeRepo('worktree')
+  try {
+    const info = await resolveRepo(repo.path)
+    await ensureLocalExclude(info)
+    const excluded = await readFile(join(repo.path, '.git', 'info', 'exclude'), 'utf8')
+    assert.match(excluded, /\.dsh-git-bugfix\//)
+    const worktreePath = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'bug-1')
+    const created = await createWorktree({
+      root: repo.path,
+      worktreePath,
+      branch: 'bugfix/bug-1',
+      baseSha: info.head,
+    })
+    assert.equal(created.ok, true, created.message)
+    const status = await run(repo.path, ['status', '--porcelain'])
+    assert.equal(status.stdout.trim(), '')
+    const listed = await listWorktrees(repo.path)
+    assert.ok(listed.some(entry => entry.branch === 'bugfix/bug-1'))
+
+    await writeFile(join(worktreePath, 'src.txt'), 'export const value = 2\nexport const extra = 3\n', 'utf8')
+    await writeFile(join(worktreePath, 'new file.txt'), 'hello\nworld\n', 'utf8')
+    const changed = await changedFiles(worktreePath, info.head)
+    const byPath = new Map(changed.map(file => [file.path, file]))
+    assert.equal(byPath.get('src.txt')?.added, 2)
+    assert.equal(byPath.get('src.txt')?.deleted, 1)
+    assert.equal(byPath.get('new file.txt')?.untracked, true)
+
+    const committed = await commitWorktree(worktreePath, 'fix(bug-1): test fix')
+    assert.equal(committed.ok, true, committed.message)
+    assert.match(committed.sha, /^[0-9a-f]{40}$/)
+
+    const diff = await fileDiff(repo.path, info.head, committed.sha, 'src.txt')
+    assert.equal(diff.kind, 'text')
+    assert.equal(diff.added, 2)
+    assert.equal(diff.deleted, 1)
+    assert.ok(diff.hunks.length >= 1)
+    assert.ok(diff.hunks[0].lines.some(line => line.startsWith('+export const value = 2')))
+
+    await removeWorktree(repo.path, worktreePath)
+    await deleteBranch(repo.path, 'bugfix/bug-1')
+    const after = await listWorktrees(repo.path)
+    assert.ok(!after.some(entry => entry.branch === 'bugfix/bug-1'))
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('applying a fix commit cherry-picks it onto the current branch locally', async () => {
+  const repo = await makeRepo('merge')
+  try {
+    const info = await resolveRepo(repo.path)
+    await ensureLocalExclude(info)
+    const worktreePath = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'bug-2')
+    const created = await createWorktree({ root: repo.path, worktreePath, branch: 'bugfix/bug-2', baseSha: info.head })
+    assert.equal(created.ok, true, created.message)
+    await writeFile(join(worktreePath, 'src.txt'), 'export const value = 10\n', 'utf8')
+    const fix = await commitWorktree(worktreePath, 'fix(bug-2): value')
+    assert.equal(fix.ok, true, fix.message)
+    await removeWorktree(repo.path, worktreePath)
+
+    // A later main-branch commit must not block the cherry-pick.
+    await writeFile(join(repo.path, 'README.md'), '# fixture\n\nline one\nline two\nline three\nline four\n', 'utf8')
+    await commitAll(repo.path, 'chore: unrelated main change')
+
+    const applied = await applyFixCommit(repo.path, fix.sha)
+    assert.equal(applied.ok, true, applied.message)
+    const merged = await readFile(join(repo.path, 'src.txt'), 'utf8')
+    assert.equal(merged.replace(/\r\n/g, '\n'), 'export const value = 10\n')
+    const state = await branchState(repo.path)
+    assert.equal(state.branch, 'main')
+    assert.equal(state.clean, true)
+    await deleteBranch(repo.path, 'bugfix/bug-2')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('a conflicting cherry-pick stops for the human and can be aborted', async () => {
+  const repo = await makeRepo('conflict')
+  try {
+    const info = await resolveRepo(repo.path)
+    await ensureLocalExclude(info)
+    const worktreePath = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'bug-3')
+    const created = await createWorktree({ root: repo.path, worktreePath, branch: 'bugfix/bug-3', baseSha: info.head })
+    assert.equal(created.ok, true, created.message)
+    await writeFile(join(worktreePath, 'README.md'), '# fixture\n\nline one\nline two CHANGED BY FIX\nline three\n', 'utf8')
+    const fix = await commitWorktree(worktreePath, 'fix(bug-3): readme')
+    assert.equal(fix.ok, true, fix.message)
+    await removeWorktree(repo.path, worktreePath)
+
+    await writeFile(join(repo.path, 'README.md'), '# fixture\n\nline one\nline two CHANGED ON MAIN\nline three\n', 'utf8')
+    await commitAll(repo.path, 'chore: conflicting change')
+
+    const applied = await applyFixCommit(repo.path, fix.sha)
+    assert.equal(applied.ok, false)
+    assert.ok(applied.conflict.includes('README.md'), JSON.stringify(applied.conflict))
+    assert.equal(await pendingOperation(repo.path), 'cherry-pick')
+    const conflicted = await conflictedFiles(repo.path)
+    assert.deepEqual(conflicted, ['README.md'])
+
+    const aborted = await abortCherryPick(repo.path)
+    assert.equal(aborted.ok, true, aborted.message)
+    const state = await branchState(repo.path)
+    assert.equal(state.clean, true)
+    assert.equal(await pendingOperation(repo.path), '')
+    await deleteBranch(repo.path, 'bugfix/bug-3')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('worktreeStatus reports staged, unstaged, and untracked entries', async () => {
+  const repo = await makeRepo('status')
+  try {
+    await writeFile(join(repo.path, 'src.txt'), 'export const value = 5\n', 'utf8')
+    await writeFile(join(repo.path, 'draft.md'), 'draft\n', 'utf8')
+    const status = await worktreeStatus(repo.path)
+    assert.equal(status.clean, false)
+    const paths = status.entries.map(entry => entry.path).sort()
+    assert.deepEqual(paths, ['draft.md', 'src.txt'])
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('git rejects push, fetch, and pull subcommands', async () => {
+  const repo = await makeRepo('no-push')
+  try {
+    for (const subcommand of ['push', 'fetch', 'pull']) {
+      await assert.rejects(
+        () => git({ cwd: repo.path, args: [subcommand] }),
+        error => /全局禁止/.test(error.message),
+      )
+    }
+    await assert.rejects(
+      () => git({ cwd: repo.path, args: ['-c', 'user.name=Test', 'push', 'origin', 'main'] }),
+      error => /全局禁止/.test(error.message),
+    )
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('fileDiff reads untracked files and changedFiles keeps non-ASCII paths unquoted', async () => {
+  const repo = await makeRepo('untracked-diff')
+  try {
+    const info = await resolveRepo(repo.path)
+    const chineseName = '测试文件.txt'
+    await writeFile(join(repo.path, chineseName), '第一行\n第二行\n', 'utf8')
+    const diffBeforeCommit = await fileDiff(repo.path, info.head, '', chineseName)
+    assert.equal(diffBeforeCommit.kind, 'text')
+    assert.equal(diffBeforeCommit.added, 2)
+    assert.equal(diffBeforeCommit.deleted, 0)
+    assert.deepEqual(diffBeforeCommit.hunks[0].lines, ['+第一行', '+第二行'])
+
+    const committed = await commitWorktree(repo.path, 'feat: chinese file')
+    assert.equal(committed.ok, true, committed.message)
+    await writeFile(join(repo.path, chineseName), '第一行\n第二行修改\n', 'utf8')
+    const changed = await changedFiles(repo.path, info.head)
+    assert.ok(changed.some(entry => entry.path === chineseName && entry.display === chineseName), JSON.stringify(changed))
+  } finally {
+    await repo.remove()
+  }
+})

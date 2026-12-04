@@ -1,0 +1,151 @@
+# dsh-git-bugfix
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/drypeek/dsh-git-bugfix/blob/main/package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)](package.json)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-111827)](https://github.com/deepseek-ai/deepseek-harness)
+[![GitHub last commit](https://img.shields.io/github/last-commit/drypeek/dsh-git-bugfix)](https://github.com/drypeek/dsh-git-bugfix/commits)
+[![GitHub repo size](https://img.shields.io/github/repo-size/drypeek/dsh-git-bugfix)](https://github.com/drypeek/dsh-git-bugfix)
+[![GitHub stars](https://img.shields.io/github/stars/drypeek/dsh-git-bugfix?style=social)](https://github.com/drypeek/dsh-git-bugfix)
+
+[English](README.en.md) · 简体中文
+
+这是一个为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）打造的 **Git 隔离自动修 Bug 工作台插件**（第三方插件，非官方项目）。
+
+你只需要把缺陷表格（Excel / CSV）导进来，或者随手粘一段问题描述与报错截图，AI 就会在**互不干扰的本地临时 Git worktree** 里自动排查并修改代码，最后把所有修复集中到一条本地 `bugfix/*` 分支上，由你审阅 Diff 或化解冲突后，一键非快进合并（`git merge --no-ff`）回基线分支。
+
+---
+
+## 为什么需要它？（适用场景与痛点）
+
+市面上的 Git 自动修 Bug 机器人（如 GitHub Copilot Coding Agent、SWE-agent 等）大多绑定 **GitHub Issue + 云端 CI + PR 流程**，但实际开发中大量项目并不走这条路。本插件定位为**本地桌面端的多缺陷隔离清理工作台**，专门解决以下高频痛点：
+
+- **缺陷来源不在 GitHub Issue 里**：测试验收、内网/政企或交付项目中，Bug 往往以 **Excel / CSV 导出表、聊天群截图、零散报错文本** 的形式出现，无需云端 Issue 或 Webhook 即可直接导入处理。
+- **多个 Bug 同时在聊天框里改容易乱成一团**：在普通 AI 对话中连续修 5～20 个问题，很容易污染当前未提交的开发工作区，所有 Diff 混在一起、单条回滚困难。本插件为每条缺陷分配独立临时 Git worktree，修完自动按条提交并汇总到一条本地 `bugfix/*` 分支，支持单条 **撤回重修** 与逐条 Diff 审阅。
+- **内网与零基础设施门槛**：无需部署服务端、CI Runner 或配置远端 Token；插件硬禁止 `git push / fetch / pull`，所有修改和合并完全留在本地仓库，适合个人或小团队开发者在本地安全、集中地批量清 Bug。
+
+---
+
+## 核心特性
+
+### 1. 怎么导入都行，支持编辑与截图粘贴
+- **表格导入（`.xlsx` / `.csv`）**：不挑导出模板，只要表格里包含标题或描述列（例如 `缺陷概述`、`问题描述`、`标题`、`summary`、`title`、`description` 等）即可自动识别；同时兼容 UTF-8 与 Windows Excel 导出的中文 CSV（GB18030）。
+- **文字导入**：临时想到一个需求、或复制了一段报错堆栈不想在聊天窗口里直接改？点「文字导入」粘贴进去即可加入队列自动修复。
+- **支持粘贴图片（`Ctrl+V`）**：在「编辑描述 / 补充描述」或「文字导入」弹窗中可直接粘贴截图随缺陷一并下发给 AI；若当前子代理/模型不支持识图，提示词会引导其忽略图片并依据文字继续排查，**不会中断修复流程**。所有临时截图会在修复完成或清理/覆盖导入时自动删除，**不产生本地累加存储**。
+- **灵活管理队列**：支持 **覆盖导入** / **追加导入**、直接修改原有缺陷描述（修正表格读取偏差）、单条 **撤回重修**、**放弃** 以及 **清空列表**。
+
+### 2. Git worktree 安全隔离，绝不触碰当前工作区
+- **独立临时工作区**：每条缺陷都在 `.dsh-git-bugfix/worktrees/` 下的独立临时 Git worktree 中基于你指定的**基线分支**最新提交开展修改，完全不会污染你当前正在开发的工作目录和未提交改动。
+- **零远端操作**：运行时强制禁止 `git push`、`git fetch`、`git pull`，插件只做本地提交与本地合并，永远不会向远端仓库推送任何内容。
+- **防污染策略**：插件运行时目录 `.dsh-git-bugfix/` 仅写入本地仓库的 `.git/info/exclude`，绝不修改项目自身的 `.gitignore`。
+
+### 3. 本地 `bugfix/*` 汇总分支与 AI 冲突化解
+- **按模板自动提交与汇总**：每修完一条缺陷，自动按配置模板生成本地 commit，并 `cherry-pick` 到本轮汇总分支（如 `bugfix/20261204-090830`）。
+- **冲突预览与 AI 一键解冲突**：若 `cherry-pick` 发生冲突，流程会暂停并高亮冲突文件。你可以在右侧栏直接预览 `<<<<<<< / ======= / >>>>>>>` 冲突块，也可以点击 **「AI 解决冲突」** 让子代理尝试自动化解，再继续或中止；解决后队列中等待合入的 `pending` 修复会自动接续合入。
+- **整洁的非快进合并**：整批处理完成后，点击 **「合并 bug-fix 分支到基线分支」**，使用 `git merge --no-ff` 一次性合回基线分支，并自动清理单条缺陷临时分支，只保留清晰的汇总提交记录。
+
+### 4. 实时进度可看，修到一半也能随时插话
+- **实时进度与 Diff 预览**：修复进行中可展开 **「实时进度」**，查看 AI 当前已修改的文件列表，并点击文件在右侧栏实时审阅 Diff。
+- **中途纠偏（补充并继续）**：发现 AI 方向跑偏时，无需等它失败，可直接在实时进度中输入新指示并点击 **「补充并继续」**，保留 worktree 内已有改动继续按新要求修复。
+- **智能暂停与紧凑视图**：AI 拿不准需求或缺少前置条件时会自动停在 **「待补充」** 等待你的输入；已合入、已合并或已放弃的卡片默认折叠为单行，列表再长也能保持清爽。
+
+---
+
+## 工作流程一览
+
+```mermaid
+flowchart TD
+    A["导入缺陷 (.xlsx / .csv / 纯文本 / Ctrl+V 截图)"] --> B["基于基线分支创建独立临时 worktree"]
+    B --> C["AI 子代理在隔离 worktree 中排查并修改"]
+    C -->|"需人工确认"| D["暂停在「待补充」，补充后继续"]
+    D --> C
+    C -->|"修复完成"| E["按模板生成本地 commit"]
+    E --> F["cherry-pick 至本轮汇总分支 bugfix/<timestamp>"]
+    F -->|"正常合入"| G["清理临时 worktree，卡片折叠为「已合入 bug-fix 分支」"]
+    F -->|"发生冲突"| H["右侧栏预览冲突 / 填写指导意见点击「AI 解决冲突」"]
+    H -->|"解决完成"| G
+    G --> I["审阅无误后：git merge --no-ff 合回基线分支并清理单条临时分支"]
+```
+
+---
+
+## 安装与更新
+
+### 环境要求
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）`>= 0.2.2-rc.5`（`< 0.3.0-0`）
+- Node.js `>= 20`
+- Git `>= 2.36`
+
+### 安装步骤
+
+```bash
+git clone https://github.com/drypeek/dsh-git-bugfix.git
+dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
+```
+
+> [!TIP]
+> 如果你之前安装过旧包名 `dsh-bugfix`，建议先执行 `dsh plugin --profile desktop remove dsh-bugfix` 移除旧链接，再安装 `dsh-git-bugfix`。
+
+安装后默认启用：
+- 修改过后端文件（`index.js`、`lib/`）需要重启一次 DSH；
+- 仅修改前端文件（`client.js`）刷新 DSH 页面即可生效。
+
+---
+
+## 三步快速上手
+
+1. **打开工作台**：在 DSH 中进入任意 Git 仓库会话（新会话需先发一条消息以激活会话上下文），在顶部页签栏右侧点击 **「Bug 自动修复」**。
+2. **确认基线分支并导入**：首次使用打开 **「设置」**，确认目标 **基线分支**（默认已选中当前分支）并保存；随后通过 **「导入表格 (Excel/CSV)」** 或 **「文字导入」** 添加待修缺陷。
+3. **自动修复与本地合并**：点击单条 **「修复」** 或顶部 **「自动修复」** 批量处理；所有修复合入 `bugfix/*` 分支后，点击 **「合并 bug-fix 分支到基线分支」** 完成本地合并。
+
+---
+
+## 配置与状态说明
+
+### 常用设置项
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| 基线分支 | 当前分支 | 每次创建修复 worktree 和最终 `merge --no-ff` 的目标分支 |
+| 提交注释模板 | `fix(bug-{id}): {title}` | 支持 `{id}`、`{title}`、`{summary}`、`{severity}`、`{state}`、`{link}`、`{date}` |
+| 自动合入本地分支 | 开启 | 修复完成后自动 `cherry-pick` 到当前 `bugfix/*` 分支；关闭后可先逐条验 Diff 再手动合入 |
+| 编译验证 | 关闭 | 开启后会在修复结束前按仓库 `.agents/skills` 或 `.dsh/skills` 流程做编译检查 |
+| 并行数 | `1`（范围 `1–8`） | 大型仓库建议保持 `1`，避免同时检出多个完整 worktree 占用过多磁盘与内存 |
+
+### 缺陷状态流转
+- `待修复 (open)`：等待修复，可直接编辑描述、粘贴截图或点击修复。
+- `修复中 (fixing)`：正在独立 worktree 中运行子代理，可随时查看实时进度或「补充并继续」。
+- `待补充 (needs_input)`：AI 需要额外信息或确认，补充后点击继续修复。
+- `待合入分支 (pending)`：已在独立分支完成提交，等待或正在合入 `bugfix/*` 汇总分支。
+- `已合入 bug-fix 分支 (applied)`：已合入本轮 `bugfix/*` 分支，可随时「撤回重修」。
+- `已合并到基线 (merged)`：已通过 `git merge --no-ff` 合并回基线分支。
+- `失败 (failed)` / `已放弃 (discarded)`：修复异常或手动放弃。
+
+---
+
+## 目录结构与开发测试
+
+```text
+dsh-git-bugfix/
+├── index.js              # DSH 后端插件入口、HTTP API 路由注册与子代理调用适配
+├── client.js             # DSH 前端工作台 UI、截图粘贴与右侧栏 Diff/冲突预览
+├── cordis.patch.yml      # Cordis 插件挂载声明
+├── lib/
+│   ├── xlsx.js           # Excel (.xlsx) / CSV 解析与列名别名匹配
+│   ├── git.js            # Git worktree、cherry-pick、冲突提取与安全拦截
+│   ├── state.js          # 本地状态持久化、临时图片生命周期清理与队列管理
+│   └── fixer.js          # 修复调度器、提示词构建、AI 冲突解决与撤回/合并流程
+├── locale/               # 中英文 UI 文案
+└── test/                 # Node 原生单元与流程测试
+```
+
+运行语法检查与完整测试套件：
+
+```bash
+npm run check
+npm test
+```
+
+---
+
+## 开源协议
+
+[MIT](https://github.com/drypeek/dsh-git-bugfix/blob/main/package.json)

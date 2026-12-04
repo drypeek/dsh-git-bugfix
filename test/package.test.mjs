@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import { readFile, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, '..')
+
+/**
+ * Read and parse one JSON file.
+ * @param {string} relative - package-relative path.
+ * @returns {Promise<any>} parsed JSON.
+ */
+async function readJson(relative) {
+  return JSON.parse(await readFile(join(root, relative), 'utf8'))
+}
+
+test('the bundle manifest is complete for local install and npm packing', async () => {
+  const pkg = await readJson('package.json')
+  assert.equal(pkg.type, 'module')
+  assert.equal(pkg.private, true)
+  assert.equal(pkg.license, 'MIT')
+  assert.match(pkg.engines.dsh, /0\.2\.2-rc\.5/)
+  assert.equal(pkg.dsh.manifestVersion, 1)
+  assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
+  assert.equal(pkg.dsh.client.platform, 'web')
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-conversation'))
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar-right'))
+  for (const required of ['index.js', 'client.js', 'lib', 'docs', 'icon.svg', 'cordis.patch.yml']) {
+    assert.ok(pkg.files.includes(required), `files must include ${required}`)
+  }
+  for (const exported of ['./locale/*.json', './icon']) assert.ok(exported in pkg.exports)
+})
+
+test('the bundle patch inserts the host row', async () => {
+  const patch = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
+  assert.match(patch, /insert:/)
+  assert.match(patch, /id: dsh-git-bugfix/)
+  assert.match(patch, /name: 'dsh-git-bugfix'/)
+})
+
+test('locale metadata, detail documents, and artwork are present and valid', async () => {
+  for (const localeName of ['zh', 'en']) {
+    const locale = await readJson(join('locale', `${localeName}.json`))
+    assert.ok(locale.meta.title.length > 0)
+    assert.ok(locale.meta.description.length > 40)
+    assert.match(locale.meta.detail, /^docs\/DETAIL/)
+    const detailPath = locale.meta.detail
+    const detail = await readFile(join(root, detailPath), 'utf8')
+    const imageLines = detail.split(/\r?\n/).filter(line => line.trim() !== '')
+    assert.equal(imageLines.length, 1, `${detailPath} must contain exactly one image line`)
+    const image = /!\[[^\]]+\]\(([^)]+)\)/.exec(imageLines[0])
+    assert.ok(image !== null)
+    assert.equal(image[1], 'preview.svg')
+    assert.ok((await stat(join(root, 'docs', image[1]))).size > 0)
+  }
+  assert.equal((await readFile(join(root, 'locale', 'zh.json'), 'utf8')).includes('缺陷'), true)
+})
+
+test('artwork stays within the accepted format and size limits', async () => {
+  for (const relative of ['icon.svg', 'docs/preview.svg']) {
+    const info = await stat(join(root, relative))
+    assert.ok(info.size > 0)
+    assert.ok(info.size <= 5 * 1024 * 1024)
+    const text = await readFile(join(root, relative), 'utf8')
+    assert.match(text, /^<svg[\s\S]*<\/svg>\s*$/)
+    assert.doesNotMatch(text, /<script|<image|foreignObject|onload=/i)
+  }
+  assert.ok((await stat(join(root, 'icon.svg'))).size <= 256 * 1024)
+})

@@ -1,0 +1,140 @@
+# dsh-git-bugfix
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/drypeek/dsh-git-bugfix/blob/main/package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)](package.json)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-111827)](https://github.com/deepseek-ai/deepseek-harness)
+[![GitHub last commit](https://img.shields.io/github/last-commit/drypeek/dsh-git-bugfix)](https://github.com/drypeek/dsh-git-bugfix/commits)
+[![GitHub repo size](https://img.shields.io/github/repo-size/drypeek/dsh-git-bugfix)](https://github.com/drypeek/dsh-git-bugfix)
+[![GitHub stars](https://img.shields.io/github/stars/drypeek/dsh-git-bugfix?style=social)](https://github.com/drypeek/dsh-git-bugfix)
+
+English · [简体中文](README.md)
+
+An **isolated Git-worktree automated bug-fix workbench plugin** for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (third-party, not an official DeepSeek project).
+
+Import a defect list from Excel or CSV, or paste an ad-hoc problem description with screenshots. The plugin dispatches AI subagents inside **isolated local Git worktrees**, collects every fix commit onto one local `bugfix/*` branch, helps you preview or AI-resolve merge conflicts, and merges everything back into your base branch with a single local `git merge --no-ff`.
+
+---
+
+## Why Use This? (Scenarios & Pain Points)
+
+Most Git bug-fixing bots (such as GitHub Copilot Coding Agent or SWE-agent) are built around **GitHub Issues + cloud CI runners + automated PRs**. In practice, many teams and developers work differently. `dsh-git-bugfix` is a **local desktop workbench for isolated batch bug fixing**, designed for these everyday scenarios:
+
+- **Defects arrive outside GitHub Issues**: In QA acceptance rounds, intranet/enterprise environments, or client delivery projects, bug reports often arrive as **Excel/CSV exports, pasted screenshots, or ad-hoc error logs**—no cloud Issues, webhooks, or CI runners required.
+- **Fixing 5–20 bugs in one chat quickly tangles your working tree**: Asking an AI chat to fix multiple issues sequentially in your main checkout mixes unrelated diffs together, risks dirtying uncommitted work, and makes reverting a single fix painful. This plugin isolates every defect in its own temporary Git worktree, creates one commit per fix onto a shared local `bugfix/*` branch, and lets you inspect diffs or **withdraw & re-fix** any single item cleanly.
+- **Zero infrastructure & intranet-friendly**: No external server, API bot, or remote repo permissions needed. Remote operations (`git push`, `fetch`, `pull`) are blocked at runtime—everything stays safely on your local machine until you choose to merge.
+
+---
+
+## Key Capabilities
+
+### 1. Flexible Import, Inline Editing & Screenshot Paste
+- **Spreadsheet import (`.xlsx` / `.csv`)**: Recognizes common English/Chinese header aliases (`title`, `summary`, `description`, `问题概述`, `缺陷描述`, etc.) and only requires a title or description column. Supports both UTF-8 and GB18030 CSV files.
+- **Text import**: Paste any unstructured bug report or stack trace directly into the queue without overwriting existing items.
+- **Paste screenshots (`Ctrl+V`)**: Paste reference screenshots directly in the Edit or Text Import modal. If the active subagent/model does not support vision input, the prompt instructs it to ignore images and proceed with the text description—never halting the run. Temporary images are automatically deleted on completion, clear, or replace-import so **zero local storage accumulates**.
+- **Full queue control**: Supports **Replace** and **Append** imports, inline **Edit description**, **Withdraw & re-fix**, **Discard**, and **Clear list**.
+
+### 2. Safe Local Isolation via Git Worktrees
+- **Isolated temporary worktrees**: Every defect runs in its own temporary Git worktree under `.dsh-git-bugfix/worktrees/` branched from your selected **base branch**—your current working directory and uncommitted changes are never touched.
+- **Zero remote operations**: `git push`, `git fetch`, and `pull` are blocked at runtime. All commits and merges remain strictly local.
+- **Clean repository footprint**: Runtime artifacts under `.dsh-git-bugfix/` are excluded via `.git/info/exclude`, never modifying your project's `.gitignore`.
+
+### 3. One Local `bugfix/*` Branch & AI Conflict Resolution
+- **Templated local commits**: Finished fixes are committed using your commit template and cherry-picked onto one local `bugfix/<timestamp>` integration branch.
+- **Conflict preview & AI resolution**: When a cherry-pick hits a conflict, integration pauses and highlights the conflicted files. Click any file to inspect `<<<<<<< / ======= / >>>>>>>` conflict markers in the right sidebar, click **Resolve with AI** to let a subagent resolve straightforward conflicts, or resolve manually and continue/abort. Resolving a conflict automatically drains remaining `pending` fixes.
+- **Clean non-fast-forward merge**: Click **Merge bug-fix branch into base branch** to perform a `git merge --no-ff` back to your base branch and clean up per-defect temporary branches while keeping the integration history.
+
+### 4. Live Progress & Mid-Run Steering
+- **Live progress & Diff preview**: Expand **Live progress** while a defect is running to inspect modified files and view live diffs in the right sidebar.
+- **Mid-run steering (`Send & continue`)**: Send new instructions mid-run without discarding edits already made in the worktree.
+- **Smart pause & compact view**: Defects needing clarification pause in `needs_input`; handled cards (`applied`, `merged`, `discarded`) collapse automatically into single-line rows.
+
+---
+
+## Workflow Overview
+
+```mermaid
+flowchart TD
+    A["Import defects (.xlsx / .csv / plain text / Ctrl+V screenshots)"] --> B["Create isolated temporary worktree from base branch"]
+    B --> C["AI subagent investigates and fixes in isolated worktree"]
+    C -->|"Needs info"| D["Pause at needs_input, resume with user guidance"]
+    D --> C
+    C -->|"Fixed"| E["Create local commit from template"]
+    E --> F["cherry-pick onto bugfix/<timestamp>"]
+    F -->|"Cleanly applied"| G["Clean up worktree and collapse card as applied"]
+    F -->|"Conflict"| H["Preview markers / add guidance and click Resolve with AI"]
+    H -->|"Resolved"| G
+    G --> I["Review & merge back via git merge --no-ff, clean up temp branches"]
+```
+
+---
+
+## Installation & Upgrade
+
+### Requirements
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) `>= 0.2.2-rc.5` (`< 0.3.0-0`)
+- Node.js `>= 20`
+- Git `>= 2.36`
+
+### Install
+
+```bash
+git clone https://github.com/drypeek/dsh-git-bugfix.git
+dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
+```
+
+> [!TIP]
+> If you previously installed the older `dsh-bugfix` package name, run `dsh plugin --profile desktop remove dsh-bugfix` first before adding `dsh-git-bugfix`.
+
+Restart DSH after host-side changes (`index.js`, `lib/`); refresh the page after browser-side changes (`client.js`).
+
+---
+
+## Quick Start
+
+1. **Open the workbench**: Open any Git repository session in DSH (send one message in a new session if needed to initialize context) and click **Auto Bug Fix** at the right end of the conversation tab bar.
+2. **Configure base branch & import**: Open **Settings**, confirm the **Base branch** (defaults to your current branch), save, and import an `.xlsx` / `.csv` file or add a text issue.
+3. **Fix & merge locally**: Click **Fix** on a single item or **Fix all** to batch-process; once all fixes are on `bugfix/*`, click **Merge bug-fix branch into base branch**.
+
+---
+
+## Configuration & Statuses
+
+### Settings
+| Option | Default | Description |
+| --- | --- | --- |
+| Base branch | Current branch | Target branch for creating worktrees and final `merge --no-ff` |
+| Commit template | `fix(bug-{id}): {title}` | Supports `{id}`, `{title}`, `{summary}`, `{severity}`, `{state}`, `{link}`, `{date}` |
+| Auto-apply to local branch | Enabled | Automatically cherry-picks finished fixes onto `bugfix/*`; disable to inspect diffs first |
+| Build check | Disabled | Runs project build checks defined in `.agents/skills` or `.dsh/skills` before committing |
+| Concurrency | `1` (`1–8`) | Keep `1` on large repositories to avoid checking out multiple full worktrees simultaneously |
+
+---
+
+## Project Layout & Tests
+
+```text
+dsh-git-bugfix/
+├── index.js              # DSH host plugin entry, HTTP API routes, subagent adapter
+├── client.js             # DSH workbench UI, screenshot paste, sidebar diff/conflict viewer
+├── cordis.patch.yml      # Cordis plugin patch manifest
+├── lib/
+│   ├── xlsx.js           # Excel (.xlsx) / CSV parser & header alias matching
+│   ├── git.js            # Git worktree, cherry-pick, conflict extraction & remote guardrails
+│   ├── state.js          # Persistent queue state, image cleanup & status helpers
+│   └── fixer.js          # Fix orchestrator, prompt builder, AI conflict resolver & merge flow
+├── locale/               # English & Chinese UI strings
+└── test/                 # Node native unit & flow tests
+```
+
+Run syntax checks and the full test suite:
+
+```bash
+npm run check
+npm test
+```
+
+---
+
+## License
+
+[MIT](https://github.com/drypeek/dsh-git-bugfix/blob/main/package.json)
