@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -8,6 +8,22 @@ import { RepoStore, clampParallel, snapshot } from '../lib/state.js'
 import { makeRepo } from './helpers.mjs'
 
 const logger = { warn() {} }
+
+test('failed persistence rejects and a later save can recover', async () => {
+  const repo = await makeRepo('save-error')
+  try {
+    const store = new RepoStore({ ctx: {}, logger })
+    const record = (await store.ensure(repo.path)).record
+    const target = join(repo.path, '.dsh-git-bugfix', 'state.json')
+    await mkdir(target, { recursive: true })
+    await assert.rejects(store.save(record))
+    await rm(target, { recursive: true })
+    await store.save(record)
+    assert.equal(JSON.parse(await readFile(target, 'utf8')).version, 1)
+  } finally {
+    await repo.remove()
+  }
+})
 
 /**
  * Ensure the repository has a local bug-fix skill the scanner can find.

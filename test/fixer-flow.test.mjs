@@ -156,19 +156,19 @@ test('a fix runs in a worktree based on the selected branch, then lands on the l
     assert.equal(bug.fix.status, 'done', JSON.stringify(bug.fix))
     assert.equal(bug.fix.summary, '把 value 改成 42')
     assert.equal(bug.fix.baseBranch, 'develop')
-    assert.match(bug.fix.branch, /^bugfix\/bug-1003$/)
+    assert.match(bug.fix.branch, /^bugfix\/bug-1003-[0-9a-f-]{36}$/)
     assert.equal(bug.fix.files.length, 1)
     assert.equal(bug.fix.files[0].path, 'src.txt')
     assert.equal(specs.length, 1)
     assert.equal(specs[0].provider, 'spawn')
     assert.equal(specs[0].delivery, 'caller')
     assert.deepEqual(specs[0].agentOptions, { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'max' })
-    assert.match(specs[0].cwd, /\.dsh-git-bugfix[\\/]worktrees[\\/]bug-1003$/)
+    assert.match(specs[0].cwd, /\.dsh-git-bugfix[\\/]worktrees[\\/]bug-1003-[0-9a-f-]{36}$/)
     assert.match(specs[0].prompt[0].text, /缺陷编号: 1003/)
     assert.match(specs[0].prompt[0].text, /develop/)
     assert.match(specs[0].prompt[0].text, /bug-fix/)
 
-    const branchLog = await run(repo.path, ['log', '--format=%s', '-1', 'bugfix/bug-1003'])
+    const branchLog = await run(repo.path, ['log', '--format=%s', '-1', bug.fix.branch])
     assert.match(branchLog.stdout, /^fix\(bug-1003\): /)
 
     // The comparison is served while the worktree still exists.
@@ -184,7 +184,7 @@ test('a fix runs in a worktree based on the selected branch, then lands on the l
     assert.equal(record.bugs[0].fix.worktree, '')
     assert.ok(record.integration !== null && record.integration.status === 'active')
     assert.equal(applied.state.integration.activeBranchExists, true)
-    assert.match(record.integration.branch, /^bugfix\/\d{8}-\d{6}$/)
+    assert.match(record.integration.branch, /^bugfix\/\d{8}-\d{6}-[0-9a-f-]{36}$/)
     const baseLogBefore = await run(repo.path, ['log', '--format=%s', '-1', 'develop'])
     assert.equal(baseLogBefore.stdout.trim(), 'initial')
     const current = await run(repo.path, ['symbolic-ref', '--short', 'HEAD'])
@@ -202,8 +202,8 @@ test('a fix runs in a worktree based on the selected branch, then lands on the l
     assert.match(baseLog.stdout, /^Merge branch 'bugfix\//)
     const baseSubjects = await run(repo.path, ['log', '--format=%s', 'develop'])
     assert.match(baseSubjects.stdout, /fix\(bug-1003\): /)
-    const singleBranchAfter = await run(repo.path, ['rev-parse', '--verify', '--quiet', 'refs/heads/bugfix/bug-1003'])
-    assert.notEqual(singleBranchAfter.code, 0)
+    const singleBranchAfter = await run(repo.path, ['for-each-ref', '--format=%(refname)', 'refs/heads/bugfix/bug-1003-*'])
+    assert.equal(singleBranchAfter.stdout.trim(), '')
     const integrationBranchAfter = await run(repo.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${integrated.state.integration.branch}`])
     assert.equal(integrationBranchAfter.code, 0)
     const mainLog = await run(repo.path, ['log', '--format=%s', '-1', 'main'])
@@ -235,8 +235,8 @@ test('auto-apply puts each fix on one local bug-fix branch, not on the base bran
     assert.match(integrationLog.stdout, /^fix\(bug-1003\): /)
     const current = await run(repo.path, ['symbolic-ref', '--short', 'HEAD'])
     assert.equal(current.stdout.trim(), 'main')
-    const branchCheck = await run(repo.path, ['rev-parse', '--verify', '--quiet', 'refs/heads/bugfix/bug-1003'])
-    assert.equal(branchCheck.code, 0)
+    const branchCheck = await run(repo.path, ['for-each-ref', '--format=%(refname)', 'refs/heads/bugfix/bug-1003-*'])
+    assert.notEqual(branchCheck.stdout.trim(), '')
   } finally {
     await repo.remove()
   }
@@ -446,8 +446,8 @@ test('discarding a fix removes its worktree and branch without touching the chec
     assert.equal(discarded.bugs[0].fix.status, 'discarded')
     assert.equal(bug.fix.branch, '')
     assert.equal(bug.fix.commitSha, '')
-    const branch = await run(repo.path, ['rev-parse', '--verify', '--quiet', 'refs/heads/bugfix/bug-1003'])
-    assert.notEqual(branch.code, 0)
+    const branch = await run(repo.path, ['for-each-ref', '--format=%(refname)', 'refs/heads/bugfix/bug-1003-*'])
+    assert.equal(branch.stdout.trim(), '')
     const listed = await run(repo.path, ['worktree', 'list', '--porcelain'])
     assert.ok(!listed.stdout.includes(worktree.replace(/\\/g, '/')))
     const status = await run(repo.path, ['status', '--porcelain'])
@@ -645,8 +645,8 @@ test('clear removes all defects and cleans up unmerged branches and worktrees', 
     const cleared = await fixer.clear({ sessionId: 'sess-root', cwd: repo.path })
     assert.equal(cleared.bugs.length, 0)
     assert.equal(existsSync(worktree), false)
-    const branch = await run(repo.path, ['rev-parse', '--verify', '--quiet', 'refs/heads/bugfix/bug-1003'])
-    assert.notEqual(branch.code, 0)
+    const branch = await run(repo.path, ['for-each-ref', '--format=%(refname)', 'refs/heads/bugfix/bug-1003-*'])
+    assert.equal(branch.stdout.trim(), '')
   } finally {
     await repo.remove()
   }
@@ -739,8 +739,8 @@ test('an integration merge conflict finishes after manual resolution and deletes
     assert.equal(finished.merge, null)
     assert.equal(finished.integration.status, 'merged')
     assert.equal(finished.bugs[0].fix.status, 'merged')
-    const singleBranchAfter = await run(repo.path, ['rev-parse', '--verify', '--quiet', 'refs/heads/bugfix/bug-1003'])
-    assert.notEqual(singleBranchAfter.code, 0)
+    const singleBranchAfter = await run(repo.path, ['for-each-ref', '--format=%(refname)', 'refs/heads/bugfix/bug-1003-*'])
+    assert.equal(singleBranchAfter.stdout.trim(), '')
   } finally {
     await repo.remove()
   }
@@ -1069,6 +1069,92 @@ test('resolveMergeWithAi handles empty cherry-pick cleanly when keeping base/T1 
     assert.equal(ai.state.bugs[1].fix.status, 'applied')
     const content = await readFile(join(record.integration.worktree, 'src.txt'), 'utf8')
     assert.equal(content.replace(/\r\n/g, '\n'), 'export const value = 111\n')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('withdrawing an empty cherry-pick preserves the preceding fix', async () => {
+  const repo = await makeRepo('flow-apply-conflict')
+  try {
+    let callIndex = 0
+    let resolvePrompt = ''
+    const context = {
+      logger,
+      get(name) {
+        if (name === 'agents') return { get: () => ({ id: 'sess-root', model: { current: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) } }) }
+        if (name === 'subagents') {
+          return {
+            async startActivation(spec) {
+              callIndex += 1
+              await writeFile(join(spec.cwd, 'src.txt'), `export const value = ${callIndex === 1 ? 111 : 222}\n`, 'utf8')
+              return {
+                childId: `child-c-${callIndex}`,
+                name: `agent-c-${callIndex}`,
+                messageId: `m-${callIndex}`,
+                result: Promise.resolve({
+                  stopReason: 'completed',
+                  output: [{ type: 'text', text: 'done' }],
+                  structured: { status: 'fixed', summary: `修改 ${callIndex}`, detail: '已修改 src.txt', files: ['src.txt'], verification: '未验证' },
+                }),
+                async dispose() {},
+              }
+            },
+          }
+        }
+        return undefined
+      },
+    }
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true, baseBranch: 'main' })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 2))
+    await fixer.startSingle({ sessionId: 'sess-root', cwd: repo.path }, record.bugs[0].key)
+    await waitFor(() => record.bugs[0].fix.status === 'applied' && record.runtime.active.size === 0)
+
+    await fixer.startSingle({ sessionId: 'sess-root', cwd: repo.path }, record.bugs[1].key)
+    await waitFor(() => record.bugs[1].fix.status === 'conflict' && record.runtime.active.size === 0)
+    assert.equal(record.merge?.kind, 'fix-apply')
+    assert.equal(record.merge?.key, record.bugs[1].key)
+    assert.ok(record.merge?.files.includes('src.txt'))
+
+    // Simulate human resolving the conflict in merge.dir and staging it.
+    await writeFile(join(record.merge.dir, 'src.txt'), 'export const value = 111\n', 'utf8')
+    await run(record.merge.dir, ['add', 'src.txt'])
+    const continued = await fixer.continueMerge({ sessionId: 'sess-root', cwd: repo.path })
+    assert.equal(continued.merge, null)
+    assert.equal(continued.bugs[1].fix.status, 'applied')
+    assert.equal(record.bugs[1].fix.appliedCommitSha, '')
+    assert.equal(record.bugs[1].fix.appliedWithoutCommit, true)
+    const before = (await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim()
+    const restartedStore = new RepoStore({ ctx: context, logger })
+    const restartedRecord = (await restartedStore.ensure(repo.path)).record
+    assert.equal(restartedRecord.bugs[1].fix.appliedWithoutCommit, true)
+    const restartedFixer = new Fixer({ ctx: context, store: restartedStore })
+    await restartedFixer.withdraw({ sessionId: 'sess-root', cwd: repo.path }, record.bugs[1].key)
+    assert.equal((await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim(), before)
+    assert.equal(restartedRecord.bugs[1].fix.status, 'idle')
+    const content = await readFile(join(record.integration.worktree, 'src.txt'), 'utf8')
+    assert.equal(content.replace(/\r\n/g, '\n'), 'export const value = 111\n')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('case-colliding defect IDs receive independent worktrees', async () => {
+  const repo = await makeRepo('slug-collision')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo })
+    store.importDefects(record, readBugList(Buffer.from('id,title\nA,first\na,second\n'), 'bugs.csv').bugs)
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    await fixer.startSingle(request, record.bugs[0].key)
+    await waitFor(() => record.runtime.active.size === 0)
+    const firstPath = record.bugs[0].fix.worktree
+    await fixer.startSingle(request, record.bugs[1].key)
+    await waitFor(() => record.runtime.active.size === 0)
+    assert.equal(record.bugs[0].fix.status, 'done')
+    assert.equal(record.bugs[1].fix.status, 'done')
+    assert.notEqual(firstPath, record.bugs[1].fix.worktree)
+    assert.equal(existsSync(firstPath), true)
   } finally {
     await repo.remove()
   }

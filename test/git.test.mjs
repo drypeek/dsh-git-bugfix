@@ -23,6 +23,30 @@ import {
 } from '../lib/git.js'
 import { commitAll, makeRepo, run } from './helpers.mjs'
 
+test('creating an existing fix branch preserves its worktree changes', async () => {
+  const repo = await makeRepo('existing-worktree')
+  try {
+    const info = await resolveRepo(repo.path)
+    const worktreePath = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'existing')
+    const options = { root: repo.path, worktreePath, branch: 'bugfix/existing', baseSha: info.head }
+    assert.equal((await createWorktree(options)).ok, true)
+    await writeFile(join(worktreePath, 'src.txt'), 'keep this unfinished fix\n')
+    assert.equal((await createWorktree(options)).ok, false)
+    assert.equal(await readFile(join(worktreePath, 'src.txt'), 'utf8'), 'keep this unfinished fix\n')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('a failed status query rejects instead of reporting a clean worktree', async () => {
+  const repo = await makeRepo('status-error')
+  try {
+    await assert.rejects(worktreeStatus(join(repo.path, '.git')))
+  } finally {
+    await repo.remove()
+  }
+})
+
 test('resolveRepo finds the repository root and branch', async () => {
   const repo = await makeRepo('resolve')
   try {
