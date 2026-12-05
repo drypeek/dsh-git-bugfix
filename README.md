@@ -77,6 +77,14 @@ flowchart TD
 
 ### 安装步骤
 
+从 npm 安装：
+
+```bash
+dsh plugin --profile desktop add dsh-git-bugfix@0.1.0
+```
+
+从本地源码安装：
+
 ```bash
 git clone https://github.com/drypeek/dsh-git-bugfix.git
 dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
@@ -100,6 +108,10 @@ dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
 ---
 
 ## 配置与状态说明
+
+导入请求最大为 32 MiB。XLSX 解压后的单个条目最大为 16 MiB，累计解压上限为 64 MiB。
+
+每次修复使用带唯一标识的分支和工作区名称。创建时发现已有分支会报错，保留已有工作区。空 cherry-pick 的撤回只重置该缺陷的状态。
 
 ### 常用设置项
 | 配置项 | 默认值 | 说明 |

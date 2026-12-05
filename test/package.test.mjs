@@ -19,7 +19,10 @@ async function readJson(relative) {
 test('the bundle manifest is complete for local install and npm packing', async () => {
   const pkg = await readJson('package.json')
   assert.equal(pkg.type, 'module')
-  assert.equal(pkg.private, true)
+  assert.notEqual(pkg.private, true)
+  assert.equal(pkg.repository.url, 'git+https://github.com/drypeek/dsh-git-bugfix.git')
+  assert.equal(pkg.publishConfig.access, 'public')
+  assert.equal(pkg.publishConfig.registry, 'https://registry.npmjs.org/')
   assert.equal(pkg.license, 'MIT')
   assert.match(pkg.engines.dsh, /0\.2\.2-rc\.5/)
   assert.equal(pkg.dsh.manifestVersion, 1)

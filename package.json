@@ -1,7 +1,18 @@
 {
   "name": "dsh-git-bugfix",
   "version": "0.1.0",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drypeek/dsh-git-bugfix.git"
+  },
+  "homepage": "https://github.com/drypeek/dsh-git-bugfix#readme",
+  "bugs": {
+    "url": "https://github.com/drypeek/dsh-git-bugfix/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "Import a defect spreadsheet (Excel/CSV) or text description and let the current session's AI fix each defect in an isolated local Git worktree, collect every fix on one local bug-fix branch, pause for questions, resolve conflicts, then merge into a chosen base branch.",
   "type": "module",
   "license": "MIT",

@@ -77,6 +77,14 @@ flowchart TD
 
 ### Install
 
+Install from npm:
+
+```bash
+dsh plugin --profile desktop add dsh-git-bugfix@0.1.0
+```
+
+Install from local source:
+
 ```bash
 git clone https://github.com/drypeek/dsh-git-bugfix.git
 dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
@@ -98,6 +106,10 @@ Restart DSH after host-side changes (`index.js`, `lib/`); refresh the page after
 ---
 
 ## Configuration & Statuses
+
+Import requests accept up to 32 MiB. XLSX decompression is limited to 16 MiB per entry and 64 MiB cumulatively.
+
+Each fix attempt uses a unique branch and worktree name. Creating a branch that already exists reports an error and preserves its worktree. Withdrawing an empty cherry-pick resets the defect state.
 
 ### Settings
 | Option | Default | Description |
