@@ -1,0 +1,71 @@
+{
+  "name": "dsh-git-bugfix",
+  "version": "0.3.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/drypeek/dsh-git-bugfix.git"
+  },
+  "homepage": "https://github.com/drypeek/dsh-git-bugfix#readme",
+  "bugs": {
+    "url": "https://github.com/drypeek/dsh-git-bugfix/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Import a defect spreadsheet (Excel/CSV) or text description and let the current session's AI fix each defect in an isolated local Git worktree, collect every fix on one local bug-fix branch, pause for questions, resolve conflicts, then merge into a chosen base branch.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "bug-fix",
+    "defect",
+    "git",
+    "worktree",
+    "automation"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js",
+    "test": "node --test test/xlsx.test.mjs test/git.test.mjs test/state.test.mjs test/fixer.test.mjs test/fixer-flow.test.mjs test/client.test.mjs test/package.test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.3.0
+
+- **Full Lifecycle & Cleanup Feedback**: Merging or resetting `bugfix/*` now deletes all per-defect branches and resets unmerged cards back to `idle`, cleans up orphan worktrees/branches under verified `.dsh-git-bugfix` paths, and surfaces locked-directory failures in a warning banner with **Open folder**, **Retry cleanup**, and **Dismiss**.
+
+## 0.2.0
+
+- Add diagnosis modes, a diagnose-first workflow, per-round project briefs and incremental fix context.
+- Add per-defect lifecycle controls, card-wide collapse, and screenshot paste when continuing a fix.
+
+- Restrict worktree and attachment cleanup to verified plugin-owned paths, including symlink checks.
+- Preserve unrelated defects when deletion requests run concurrently.
+- Isolate screenshot directories by defect key and preserve other files in legacy shared directories.
+
+## 0.1.0
+
+Initial public release of `dsh-git-bugfix`:
+
+- Preserve existing branches and worktrees, with unique names for each fix attempt.
+- Safely withdraw empty cherry-picks, including after a restart.
+- Report Git status and persistence failures, and allow subsequent persistence retries.
+- Limit XLSX decompression to 16 MiB per entry and 64 MiB cumulatively.
+
+- **Import & Editing**: Excel (`.xlsx`), CSV (`.csv`, UTF-8 & GB18030), and plain text import (`Replace` / `Append` modes), inline defect description editing (`editDefect`), and `Ctrl+V` screenshot paste with automatic temporary attachment cleanup (zero local accumulation) and graceful non-vision fallback.
+- **Isolated Local Worktrees**: Every defect runs in an isolated temporary worktree under `.dsh-git-bugfix/worktrees/` branched from the selected base branch, with `.git/info/exclude` protection and runtime blocking of `git push` / `fetch` / `pull`.
+- **Single Local `bugfix/*` Branch & AI Conflict Resolution**: Automatic templated commits, `cherry-pick` integration, conflict file preview (`<<<<<<< / ======= / >>>>>>>`), AI conflict resolution with optional user guidance, automatic queue drain, `git merge --no-ff` back to the base branch, and per-defect branch cleanup.
+- **Queue & Progress Controls**: Withdraw & re-fix (`withdraw`), discard, clear list, live progress (`activity`) with mid-run steering (`continueFix`), pause for clarification (`needs_input`), and compact handled cards.

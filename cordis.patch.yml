@@ -1,0 +1,6 @@
+# The dsh-git-bugfix bundle: one host row that registers the authenticated
+# `/api/dsh-git-bugfix/*` routes and the defect-fix orchestrator, plus the browser
+# roster row carried by `dsh.client` in package.json.
+- insert:
+    - id: dsh-git-bugfix
+      name: 'dsh-git-bugfix'

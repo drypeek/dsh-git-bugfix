@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, '..')
+
+/**
+ * Minimal React stand-in; the registration path never renders a component.
+ * @returns {object} fake React module.
+ */
+function fakeReact() {
+  return {
+    createElement: () => ({}),
+    useState: value => [typeof value === 'function' ? value() : value, () => {}],
+    useEffect: () => {},
+    useCallback: callback => callback,
+    useMemo: factory => factory(),
+    useRef: value => ({ current: value }),
+  }
+}
+
+test('the browser half registers the view, diff tab, dictionaries, and styles', async () => {
+  let loaded = null
+  globalThis.window = {
+    __ModuleLoader__: {
+      load: entry => { loaded = entry },
+    },
+  }
+  await import(pathToFileURL(join(root, 'client.js')).href)
+  assert.ok(loaded !== null)
+  assert.equal(loaded.id, 'dsh-git-bugfix')
+
+  const plugin = loaded.factory(name => {
+    assert.equal(name, 'react')
+    return fakeReact()
+  })
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'])
+
+  const registrations = []
+  const dictionaries = {}
+  const styles = []
+  const originalDocument = globalThis.document
+  globalThis.document = {
+    createElement: () => ({ textContent: '', remove() {} }),
+    head: { appendChild: style => styles.push(style) },
+  }
+  try {
+    const ctx = {
+      locale: {
+        bind: () => (key => key),
+        register: (namespace, entries) => {
+          dictionaries[namespace] = entries
+          return () => {}
+        },
+      },
+      effect: callback => callback(),
+      slots: {
+        inject: (name, setup) => {
+          registrations.push(name)
+          return setup()
+        },
+        register: (options, component) => {
+          registrations.push(`${options.name}:${options.id ?? options.key}`)
+          assert.equal(typeof component, 'function')
+          return () => {}
+        },
+      },
+      sidebarRightTabs: {
+        register: definition => {
+          registrations.push(`sidebarRightTabs:${definition.id}:${definition.kind}`)
+          return () => {}
+        },
+      },
+      get: () => undefined,
+    }
+    plugin.apply(ctx)
+  } finally {
+    globalThis.document = originalDocument
+  }
+
+  for (const expected of [
+    'sidebarRightTabs:dsh-git-bugfix/diff:bugfix-diff',
+    'sidebar.right.pane.tab:dsh-git-bugfix/diff',
+    'sidebar.right.pane.tab.title:dsh-git-bugfix/diff',
+    'conversation.view:bugfix',
+  ]) {
+    assert.ok(registrations.includes(expected), `missing registration ${expected}`)
+  }
+  assert.ok(registrations.includes('conversation.view'))
+  assert.ok(registrations.includes('sidebar.right.pane.tab'))
+  assert.ok(styles.length >= 1)
+  const bugfix = dictionaries.bugfix
+  assert.ok(bugfix !== undefined)
+  const zhKeys = Object.keys(bugfix.zh)
+  const enKeys = Object.keys(bugfix.en)
+  assert.deepEqual([...enKeys].sort(), [...zhKeys].sort())
+})
+
+test('every literal locale key used by the browser half exists', async () => {
+  const source = await readFile(join(root, 'client.js'), 'utf8')
+  const used = new Set()
+  for (const match of source.matchAll(/(?<![\w.])t\('([^'`]+)'\)/g)) used.add(match[1])
+  for (const match of source.matchAll(/text\(t, '([^'`]+)'/g)) used.add(match[1])
+  for (const match of source.matchAll(/t\(`counts\.\$\{/g)) match // dynamic keys covered by counts.* below
+  const locale = JSON.parse(await readFile(join(root, 'locale', 'zh.json'), 'utf8'))
+  const dictionarySource = /const zh = \{([\s\S]*?)\n    \}/.exec(source)?.[1] ?? ''
+  assert.ok(dictionarySource !== '')
+  const zhKeys = new Set([...dictionarySource.matchAll(/'([a-zA-Z][\w.-]+)':/g)].map(match => match[1]))
+  for (const key of used) assert.ok(zhKeys.has(key), `missing locale key: ${key}`)
+  // Dynamic count labels are composed from the status table.
+  for (const status of ['idle', 'running', 'question', 'done', 'applied', 'merged', 'pending', 'conflict', 'failed', 'stopped']) {
+    assert.ok(zhKeys.has(`counts.${status}`), `missing counts.${status}`)
+  }
+  assert.equal(typeof locale.meta.description, 'string')
+})

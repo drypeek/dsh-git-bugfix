@@ -1,0 +1,5 @@
+node_modules/
+.tmp-tests/
+.scratch/
+*.log
+.DS_Store

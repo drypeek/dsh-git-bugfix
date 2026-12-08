@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Auto Bug Fix",
+    "description": "Import defects from Excel/CSV or plain text and let the current session's AI fix each one in an isolated local Git worktree branched from your chosen base branch. Fixes land on one local bug-fix branch with conflict preview, AI conflict resolution, and per-defect withdraw/re-fix, then merge back with local git merge --no-ff. Remote push/fetch/pull are globally disabled.",
+    "detail": "docs/DETAIL.md"
+  }
+}
