@@ -1597,6 +1597,22 @@ test('continueFix respects parallel=1 during an active batch and yields before q
     const afterContinue = await fixer.continueFix(request, record.bugs[0].key, 'Use mode A')
     assert.equal(afterContinue.bugs[0].fix.status, 'preparing')
     assert.equal(record.runtime.active.size, 1)
+    await assert.rejects(
+      fixer.deleteDefect(request, record.bugs[0].key),
+      error => error.code === 'already-running',
+    )
+    await assert.rejects(
+      fixer.discard(request, record.bugs[0].key),
+      error => error.code === 'already-running',
+    )
+    await assert.rejects(
+      fixer.editDefect(request, { key: record.bugs[0].key, title: 'changed' }),
+      error => error.code === 'already-running',
+    )
+    await assert.rejects(
+      fixer.clear(request),
+      error => error.code === 'fix-running',
+    )
 
     releaseBug2()
     await waitFor(() => record.batch.running === false && record.runtime.active.size === 0)
