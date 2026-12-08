@@ -1489,3 +1489,124 @@ test('case-colliding defect IDs receive independent worktrees', async () => {
     await repo.remove()
   }
 })
+
+test('continueFix respects parallel=1 during an active batch and yields before queued items', async () => {
+  const repo = await makeRepo('parallel-continue-limit')
+  let releaseBug2
+  try {
+    let bug2Started = false
+    const bug2Gate = new Promise(resolve => { releaseBug2 = resolve })
+    let maxConcurrent = 0
+    let activeNow = 0
+    const order = []
+    let firstId = ''
+    let secondId = ''
+    let thirdId = ''
+    const parent = {
+      id: 'sess-root',
+      model: { current: () => ({ provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'max' }) },
+    }
+    let callIndex = 0
+    const context = {
+      logger,
+      get(name) {
+        if (name === 'agents') return { get: () => parent }
+        if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) }
+        if (name === 'subagents') {
+          return {
+            async startActivation(spec) {
+              callIndex += 1
+              const promptText = Array.isArray(spec.prompt) ? spec.prompt.map(p => p.text ?? '').join('\n') : String(spec.prompt ?? '')
+              if (promptText.includes('Repository Context Brief') || spec.label?.includes('项目简报')) {
+                return {
+                  childId: `child-session-${callIndex}`,
+                  name: `agent-${callIndex}`,
+                  messageId: 'message-1',
+                  result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }], structured: { brief: 'brief' } }),
+                  async dispose() {},
+                }
+              }
+              return {
+                childId: `child-session-${callIndex}`,
+                name: `agent-${callIndex}`,
+                messageId: 'message-1',
+                result: (async () => {
+                  activeNow += 1
+                  maxConcurrent = Math.max(maxConcurrent, activeNow)
+                  try {
+                    if (spec.label?.includes(`#${firstId}`) && !promptText.includes('你正在继续修复一个之前暂停的缺陷')) {
+                      order.push(`${firstId}-question`)
+                      return {
+                        stopReason: 'completed',
+                        output: [{ type: 'text', text: 'need input' }],
+                        structured: {
+                          status: 'needs_confirmation',
+                          summary: 'Need confirmation',
+                          detail: 'Which mode?',
+                          files: [],
+                        },
+                      }
+                    }
+                    if (spec.label?.includes(`#${secondId}`)) {
+                      order.push(`${secondId}-start`)
+                      bug2Started = true
+                      await bug2Gate
+                    }
+                    if (spec.label?.includes(`#${firstId}`) && promptText.includes('你正在继续修复一个之前暂停的缺陷')) {
+                      order.push(`${firstId}-resumed`)
+                    }
+                    if (spec.label?.includes(`#${thirdId}`)) {
+                      order.push(thirdId)
+                    }
+                    await writeFile(join(spec.cwd, `fix-${callIndex}.txt`), 'ok\n')
+                    return {
+                      stopReason: 'completed',
+                      output: [{ type: 'text', text: 'done' }],
+                      structured: {
+                        status: 'fixed',
+                        summary: 'Fixed',
+                        detail: 'Done',
+                        files: [`fix-${callIndex}.txt`],
+                        verification: 'ok',
+                      },
+                    }
+                  } finally {
+                    activeNow -= 1
+                  }
+                })(),
+                async dispose() {},
+              }
+            },
+          }
+        }
+        return undefined
+      },
+    }
+    const { store, record, fixer } = await prepare({ context, repo }, { parallel: 1, autoApply: false, baseBranch: 'main' })
+    store.importDefects(record, await fixtureBugs())
+    firstId = record.bugs[0].id
+    secondId = record.bugs[1].id
+    thirdId = record.bugs[2].id
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+
+    await fixer.startBatch(request, { parallel: 1 })
+    await waitFor(() => bug2Started === true)
+    assert.equal(record.bugs[0].fix.status, 'question')
+    assert.equal(record.runtime.active.size, 1)
+
+    const afterContinue = await fixer.continueFix(request, record.bugs[0].key, 'Use mode A')
+    assert.equal(afterContinue.bugs[0].fix.status, 'preparing')
+    assert.equal(record.runtime.active.size, 1)
+
+    releaseBug2()
+    await waitFor(() => record.batch.running === false && record.runtime.active.size === 0)
+    assert.equal(maxConcurrent, 1)
+    assert.deepEqual(order, [`${firstId}-question`, `${secondId}-start`, `${firstId}-resumed`, thirdId])
+    assert.equal(record.bugs[0].fix.status, 'done')
+    assert.equal(record.bugs[1].fix.status, 'done')
+    assert.equal(record.bugs[2].fix.status, 'done')
+  } finally {
+    releaseBug2?.()
+    await repo.remove()
+  }
+})

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- **Concurrency & Resume Pacing**: Enforce `settings.parallel` globally across batch and manual runs (`continueFix` / `startSingle` / `retry` queue in `preparing` and take priority over queued batch items), and apply a tiered step budget (`≤ 22/28` after 1st guidance, `≤ 30/35` after 2nd+) for `ask_first` continuation rounds.
+- **Auto-Review Resilience & UI Polish**: Instruct subagents not to retry blocked writes or request review bypasses in tool arguments, preserve trailing `outputText` details on abnormal exit, fix the batch-start button tooltip, and replace the duplicate `Needs input` hint with a `Ctrl+V` screenshot paste hint.
+
 ## 0.3.0
 
 - **Full Lifecycle & Cleanup Feedback**: Merging or resetting `bugfix/*` now deletes all per-defect branches and resets unmerged cards back to `idle`, cleans up orphan worktrees/branches under verified `.dsh-git-bugfix` paths, and surfaces locked-directory failures in a warning banner with **Open folder**, **Retry cleanup**, and **Dismiss**.

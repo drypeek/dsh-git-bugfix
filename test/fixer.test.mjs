@@ -263,4 +263,38 @@ test('buildFixPrompt switches between ask_first and thorough diagnose modes', ()
   })
   assert.match(thoroughPrompt, /尽量控制 ≤ 30 步/)
   assert.match(thoroughPrompt, /尽量独立完成根因定位与修复/)
+
+  const resumedAskPrompt1 = buildFixPrompt({
+    bug: { ...bug, fix: { ...bug.fix, guidance: [{ at: 1, text: '选方案 A' }] } },
+    record,
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-1003',
+    branch: 'bugfix/bug-1003',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: false,
+    resume: true,
+    previousQuestion: '【需要确认】选方案 A 还是 B？',
+    guidance: '选方案 A',
+    diagnoseMode: 'ask_first',
+  })
+  assert.match(resumedAskPrompt1, /建议 ≤ 22 步，绝对上限 28 步/)
+  assert.match(resumedAskPrompt1, /避免过早二次打断/)
+  assert.doesNotMatch(resumedAskPrompt1, /立即停止继续检索/)
+
+  const resumedAskPrompt2 = buildFixPrompt({
+    bug: { ...bug, fix: { ...bug.fix, guidance: [{ at: 1, text: '选方案 A' }, { at: 2, text: '按标准口径' }] } },
+    record,
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-1003',
+    branch: 'bugfix/bug-1003',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: false,
+    resume: true,
+    previousQuestion: '【需要确认】口径？',
+    guidance: '按标准口径',
+    diagnoseMode: 'ask_first',
+  })
+  assert.match(resumedAskPrompt2, /建议 ≤ 30 步，绝对上限 35 步/)
 })
