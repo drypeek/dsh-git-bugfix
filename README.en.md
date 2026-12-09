@@ -44,7 +44,11 @@ Most Git bug-fixing bots (such as GitHub Copilot Coding Agent or SWE-agent) are 
 - **Clean non-fast-forward merge**: Click **Merge bug-fix branch into base branch** to perform a `git merge --no-ff` back to your base branch and clean up per-defect temporary branches while keeping the integration history.
 
 ### 4. Diagnose-First Workflow, Incremental Memory & Inline Q&A
-- **Diagnose and clarify before editing**: Subagents perform lightweight read-only localization (≤ 15 steps; targeted `git log -n 5` / `git show` is allowed when checking commit intent). When requirements are ambiguous, conditions are missing, or a defect looks similar to an earlier fix in the round, the subagent **stops immediately and pauses in `needs_input`** instead of guessing or writing UI fallbacks.
+- **Diagnose-first with tiered resume budgets**:
+  - **Ask early (`ask_first`, default)**: First-round localization stays lightweight (≤ 15 steps, hard cap 25; targeted `git log -n 5` / `git show` allowed). When conditions are missing, ambiguous, or resemble a prior fix, the subagent **stops immediately at `needs_input`** instead of guessing or writing UI fallbacks. After user clarification, subsequent rounds scale up step limits progressively (≤ 22 steps / hard cap 28 on round 2; ≤ 30 steps / hard cap 35 on round 3+) to avoid repeated premature interruptions.
+  - **Thorough (`thorough`)**: Allows deeper verification (≤ 30 steps) before editing or asking.
+- **Global concurrency enforcement**: Batch runs and manual **Continue** / **Fix** / **Retry** actions share the same global `Concurrency` cap; when all slots are busy, manual runs queue in `Preparing` and take priority over remaining queued batch items.
+- **Auto-review resilience & fallback details**: Subagents are instructed never to retry blocked writes or ask to bypass review, and any trailing plain-text output on abnormal exits is preserved in card details so clues are never lost.
 - **Inline Q&A with clue handoff**: Paused cards display **questions to confirm** alongside **already-located clues** (file paths, line numbers, findings). Reply in one sentence right inside the card (`Ctrl+V` screenshot paste supported) and click **Continue fixing** so the next run jumps straight to the located files without re-searching the repo.
 - **Per-round project brief & incremental memory**: The first fix of a round caches a compact project brief (`repoBrief`) and forwards an uncommitted root `AGENTS.md` if missing from the worktree. Subsequent defects in the same round also receive a compact **incremental fix memory** (`<round_fixes>`: ID, cause, change, touched files) to spot duplicates or overlapping edits. All round memory is cleared automatically once the `bugfix/*` branch is merged, reset, or the list is cleared.
 - **Full-row collapse, two-line summary & cleanup feedback**: Every card status supports full-row click and leading `▸`/`▾` collapse/expand; completed cards show **Cause / Change** in two lines. Merging or resetting `bugfix/*` removes all per-defect branches and resets unmerged items back to `open`, and any locked directory triggers a warning banner with **Open folder** and **Retry cleanup**.
@@ -93,7 +97,7 @@ flowchart TD
 Install from npm:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.3.0
+dsh plugin --profile desktop add dsh-git-bugfix@0.3.1
 ```
 
 Install from local source:
@@ -131,8 +135,8 @@ Each fix attempt uses a unique branch and worktree name. Creating a branch that 
 | Commit template | `fix(bug-{id}): {title}` | Supports `{id}`, `{title}`, `{summary}`, `{link}`, `{date}` |
 | Auto-apply to local branch | Enabled | Automatically cherry-picks finished fixes onto `bugfix/*`; disable to inspect diffs first |
 | Build check | Disabled | Runs project build checks defined in `.agents/skills` or `.dsh/skills` before committing |
-| Investigation mode | Ask early | "Ask early" pauses within ~15 steps when info is missing/ambiguous (saves tokens); "Thorough" checks deeper first |
-| Concurrency | `1` (`1–8`) | Keep `1` on large repositories to avoid checking out multiple full worktrees simultaneously |
+| Investigation mode | Ask early | "Ask early" pauses within ~15 steps on round 1 (scaling to 22/30 steps after clarifications); "Thorough" checks up to 30 steps first |
+| Concurrency | `1` (`1–8`) | Global limit shared across batch and manual **Continue** runs; keep `1` on large repos to avoid checking out multiple full worktrees simultaneously |
 
 ---
 
@@ -146,6 +150,8 @@ dsh-git-bugfix/
 ├── lib/
 │   ├── xlsx.js           # Excel (.xlsx) / CSV parser & header alias matching
 │   ├── git.js            # Git worktree, cherry-pick, conflict extraction & remote guardrails
+│   ├── paths.js          # Plugin-owned path & symlink boundary validation
+│   ├── skills.js         # Target repository bug-fix skill loader
 │   ├── state.js          # Persistent queue state, image cleanup & status helpers
 │   └── fixer.js          # Fix orchestrator, prompt builder, AI conflict resolver & merge flow
 ├── locale/               # English & Chinese UI strings

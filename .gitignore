@@ -1,5 +1,8 @@
 node_modules/
 .tmp-tests/
 .scratch/
+.dsh-bugfix/
+.dsh-git-bugfix/
+*.tgz
 *.log
 .DS_Store

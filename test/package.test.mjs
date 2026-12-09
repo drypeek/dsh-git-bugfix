@@ -51,12 +51,13 @@ test('locale metadata, detail documents, and artwork are present and valid', asy
     assert.match(locale.meta.detail, /^docs\/DETAIL/)
     const detailPath = locale.meta.detail
     const detail = await readFile(join(root, detailPath), 'utf8')
-    const imageLines = detail.split(/\r?\n/).filter(line => line.trim() !== '')
-    assert.equal(imageLines.length, 1, `${detailPath} must contain exactly one image line`)
-    const image = /!\[[^\]]+\]\(([^)]+)\)/.exec(imageLines[0])
+    const lines = detail.split(/\r?\n/).filter(line => line.trim() !== '')
+    assert.ok(lines.length >= 2, `${detailPath} must include the preview image and plugin introduction`)
+    const image = /!\[[^\]]+\]\(([^)]+)\)/.exec(lines[0])
     assert.ok(image !== null)
     assert.equal(image[1], 'preview.svg')
     assert.ok((await stat(join(root, 'docs', image[1]))).size > 0)
+    assert.ok(detail.trim().length > 100, `${detailPath} should provide a meaningful introduction`)
   }
   assert.equal((await readFile(join(root, 'locale', 'zh.json'), 'utf8')).includes('缺陷'), true)
 })

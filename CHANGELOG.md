@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- **Plugin Detail & Docs**: Expanded `docs/DETAIL.zh.md`, `docs/DETAIL.md`, `locale/*.json`, `README.md`, and `README.en.md` with full feature highlights, quick start, tiered resume budgets, and concurrency notes.
+- **CI & Repo Hygiene**: Added `.github/workflows/ci.yml` (`npm run check` + `npm test` on Ubuntu & Windows) and ignored `*.tgz`, `.dsh-bugfix/`, and `.dsh-git-bugfix/` in `.gitignore`.
+
 ## 0.3.1
 
 - **Concurrency & Resume Pacing**: Enforce `settings.parallel` globally across batch and manual runs (`continueFix` / `startSingle` / `retry` queue in `preparing` and take priority over queued batch items), and apply a tiered step budget (`≤ 22/28` after 1st guidance, `≤ 30/35` after 2nd+) for `ask_first` continuation rounds.
