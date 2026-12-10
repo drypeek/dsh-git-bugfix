@@ -1626,3 +1626,77 @@ test('continueFix respects parallel=1 during an active batch and yields before q
     await repo.remove()
   }
 })
+
+test('subagentProvider codex omits outputSchema and agentOptions and parses JSON block results', async () => {
+  const repo = await makeRepo('codex-provider-flow')
+  try {
+    const specs = []
+    const parent = {
+      id: 'sess-root',
+      model: { current: () => ({ provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'max' }) },
+    }
+    let callIndex = 0
+    const context = {
+      logger,
+      get(name) {
+        if (name === 'agents') return { get: () => parent }
+        if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }) }
+        if (name === 'subagents') {
+          return {
+            async startActivation(spec) {
+              specs.push(spec)
+              callIndex += 1
+              if (spec.label?.includes('项目结构简报')) {
+                return {
+                  childId: `codex-child-${callIndex}`,
+                  name: `codex-${callIndex}`,
+                  messageId: 'msg-1',
+                  result: Promise.resolve({
+                    stopReason: 'completed',
+                    output: [{ type: 'text', text: '项目简报：src.txt 在根目录。' }],
+                  }),
+                  async dispose() {},
+                }
+              }
+              await writeFile(join(spec.cwd, 'src.txt'), 'export const value = 99\n', 'utf8')
+              return {
+                childId: `codex-child-${callIndex}`,
+                name: `codex-${callIndex}`,
+                messageId: 'msg-1',
+                result: Promise.resolve({
+                  stopReason: 'completed',
+                  output: [{
+                    type: 'text',
+                    text: '已修复完成。\n```json\n{"status":"fixed","cause":"数值错误","change":"改为99","summary":"已更新 src.txt","detail":"修复完成","files":["src.txt"],"verification":"未验证"}\n```',
+                  }],
+                }),
+                async dispose() {},
+              }
+            },
+          }
+        }
+        return undefined
+      },
+    }
+    const { store, record, fixer } = await prepare({ context, repo }, { subagentProvider: 'codex', autoApply: false, baseBranch: 'main', autoBrief: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    await fixer.updateSettings(request, { subagentProvider: 'codex' })
+
+    await fixer.startSingle(request, record.bugs[0].key)
+    await waitFor(() => record.runtime.active.size === 0)
+
+    assert.equal(specs.length, 2)
+    for (const spec of specs) {
+      assert.equal(spec.provider, 'codex')
+      assert.equal('outputSchema' in spec, false)
+      assert.equal('agentOptions' in spec, false)
+    }
+    assert.equal(record.repoBrief?.text, '项目简报：src.txt 在根目录。')
+    assert.equal(record.bugs[0].fix.status, 'done')
+    assert.equal(record.bugs[0].fix.cause, '数值错误')
+    assert.equal(record.bugs[0].fix.change, '改为99')
+  } finally {
+    await repo.remove()
+  }
+})

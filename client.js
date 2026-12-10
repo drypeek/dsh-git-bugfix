@@ -109,6 +109,10 @@ window.__ModuleLoader__.load({
       'settings.diagnoseAskFirst': '及时追问（省 Token，推荐）',
       'settings.diagnoseThorough': '深度排查（尽量独立修完）',
       'settings.diagnoseModeHint': '「及时追问」会在 ≤15 步发现缺信息/有歧义时立刻暂停提问，大幅降低 Token 消耗；「深度排查」允许充分交叉验证后再决定是否提问。',
+      'settings.subagentProvider': '执行引擎',
+      'settings.subagentProviderSpawn': 'DSH 内置子智能体（默认）',
+      'settings.subagentProviderCodex': 'Codex CLI 子智能体（codex）',
+      'settings.subagentProviderHint': '选择 Codex 时将调用已安装的 @deepseek-ai/dsh-subagent-codex，权限由该插件自身的 permissionMode 控制（不继承当前对话自动审查）',
       'settings.parallel': '并行数',
       'settings.parallelHint': '同时修复的缺陷数量，1 表示逐一修复（最多 8）',
       'settings.skill': '缺陷修复 skill',
@@ -397,6 +401,10 @@ window.__ModuleLoader__.load({
       'settings.diagnoseAskFirst': 'Ask early (save tokens, recommended)',
       'settings.diagnoseThorough': 'Thorough (try to finish autonomously)',
       'settings.diagnoseModeHint': '"Ask early" stops within ~15 steps as soon as info is missing or ambiguous; "Thorough" allows deeper cross-file checks before asking.',
+      'settings.subagentProvider': 'Execution engine',
+      'settings.subagentProviderSpawn': 'DSH built-in subagent (default)',
+      'settings.subagentProviderCodex': 'Codex CLI subagent (codex)',
+      'settings.subagentProviderHint': 'Uses installed @deepseek-ai/dsh-subagent-codex; permissions follow its own permissionMode instead of this chat auto-review',
       'settings.parallel': 'Parallel fixes',
       'settings.parallelHint': 'How many defects fix at once; 1 fixes them one by one (max 8)',
       'settings.skill': 'Bug-fix skill',
@@ -1056,6 +1064,7 @@ window.__ModuleLoader__.load({
         autoApply: settings.autoApply !== false,
         verify: settings.verify === true,
         diagnoseMode: settings.diagnoseMode === 'thorough' ? 'thorough' : 'ask_first',
+        subagentProvider: settings.subagentProvider === 'codex' ? 'codex' : 'spawn',
         parallel: String(settings.parallel ?? 1),
         skillPath: settings.skillPath ?? '',
       }))
@@ -1067,11 +1076,12 @@ window.__ModuleLoader__.load({
           autoApply: settings.autoApply !== false,
           verify: settings.verify === true,
           diagnoseMode: settings.diagnoseMode === 'thorough' ? 'thorough' : 'ask_first',
+          subagentProvider: settings.subagentProvider === 'codex' ? 'codex' : 'spawn',
           parallel: String(settings.parallel ?? 1),
           skillPath: settings.skillPath ?? '',
         })
         setLocalError('')
-      }, [state.repo?.root, resolvedBaseBranch, settings.commitTemplate, settings.autoApply, settings.verify, settings.diagnoseMode, settings.parallel, settings.skillPath])
+      }, [state.repo?.root, resolvedBaseBranch, settings.commitTemplate, settings.autoApply, settings.verify, settings.diagnoseMode, settings.subagentProvider, settings.parallel, settings.skillPath])
       const sampleBug = (state.bugs ?? [])[0]
       const preview = useMemo(() => {
         const values = {
@@ -1107,6 +1117,7 @@ window.__ModuleLoader__.load({
           autoApply: draft.autoApply,
           verify: draft.verify,
           diagnoseMode: draft.diagnoseMode,
+          subagentProvider: draft.subagentProvider,
           parallel,
           skillPath: draft.skillPath,
         })
@@ -1181,6 +1192,19 @@ window.__ModuleLoader__.load({
             h('option', { value: 'thorough' }, t('settings.diagnoseThorough')),
             ),
             h('span', { className: 'bf-field-hint' }, t('settings.diagnoseModeHint')),
+          ),
+          h('label', { className: 'bf-field' },
+            h('span', { className: 'bf-field-label' }, t('settings.subagentProvider')),
+            h('select', {
+              className: 'bf-select',
+              value: draft.subagentProvider,
+              disabled: busy,
+              onChange: event => update('subagentProvider', event.target.value),
+            },
+            h('option', { value: 'spawn' }, t('settings.subagentProviderSpawn')),
+            h('option', { value: 'codex' }, t('settings.subagentProviderCodex')),
+            ),
+            h('span', { className: 'bf-field-hint' }, t('settings.subagentProviderHint')),
           ),
           h('div', { className: 'bf-field bf-field--inline' },
             h('span', { className: 'bf-field-label' }, t('settings.parallel')),
@@ -2172,10 +2196,15 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bf-row bf-row--tight' },
               h('span', { className: 'bf-title' }, t('page.title')),
               repo !== undefined && h('code', { className: 'bf-code', title: repo.root }, repo.detached ? t('repo.detached') : `${repo.branch} @ ${repo.headShort}`),
-              model !== null && model !== undefined && h('span', { className: 'bf-muted' },
-                ` · ${t('model.label')} `,
-                h('code', { className: 'bf-code', title: `${model.provider}/${model.model}` }, model.model),
-              ),
+              settings?.subagentProvider === 'codex'
+                ? h('span', { className: 'bf-muted' },
+                    ` · ${t('settings.subagentProvider')} `,
+                    h('code', { className: 'bf-code', title: t('settings.subagentProviderHint') }, 'codex'),
+                  )
+                : (model !== null && model !== undefined && h('span', { className: 'bf-muted' },
+                    ` · ${t('model.label')} `,
+                    h('code', { className: 'bf-code', title: `${model.provider}/${model.model}` }, model.model),
+                  )),
             ),
             h('div', { className: 'bf-row bf-row--tight' },
               ready && h('button', {

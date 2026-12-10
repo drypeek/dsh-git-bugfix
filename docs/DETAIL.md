@@ -16,6 +16,7 @@ An **isolated Git-worktree automated bug-fix workbench plugin** for **DeepSeek H
   - Caches a per-round project brief (`repoBrief`) and compact incremental fix memory across defects in the same round.
 - **Single `bugfix/*` Integration Branch & AI Conflict Resolution**: Commits fixes using your template, `cherry-pick`s onto `bugfix/<timestamp>`, previews conflict markers in the right sidebar, and supports **Resolve with AI**, per-defect **Withdraw & re-fix**, full cleanup on merge/reset, and locked-folder recovery banners (**Open folder** / **Retry cleanup**).
 - **Global Concurrency Enforcement**: Batch runs and manual **Continue** / **Fix** / **Retry** actions share the configured concurrency limit (`1–8`), queueing overflow items in `Preparing` and prioritizing user-resumed fixes.
+- **Optional Codex CLI Execution Engine**: Switch the **Execution engine** in **Settings** from the default DSH built-in subagent (`spawn`) to `Codex CLI (codex)` (via `@deepseek-ai/dsh-subagent-codex`), using Codex's own model and `permissionMode` while parsing fenced JSON result blocks seamlessly.
 
 ---
 

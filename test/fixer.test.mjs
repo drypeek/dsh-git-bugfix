@@ -298,3 +298,33 @@ test('buildFixPrompt switches between ask_first and thorough diagnose modes', ()
   })
   assert.match(resumedAskPrompt2, /建议 ≤ 30 步，绝对上限 35 步/)
 })
+
+test('interpretResult parses trailing JSON block when structured output is absent', () => {
+  const parsed = interpretResult({
+    stopReason: 'completed',
+    output: [{
+      type: 'text',
+      text: '已完成分析并修复。\n```json\n{"status":"fixed","cause":"空指针","change":"判空保护","summary":"修复空指针","detail":"已补充判空","files":["a.cs"],"verification":"未验证"}\n```',
+    }],
+  })
+  assert.equal(parsed.status, 'done')
+  assert.equal(parsed.cause, '空指针')
+  assert.equal(parsed.change, '判空保护')
+  assert.deepEqual(parsed.declaredFiles, ['a.cs'])
+})
+
+test('buildFixPrompt switches to JSON block reporting when useStructuredTool is false', () => {
+  const codexPrompt = buildFixPrompt({
+    bug,
+    record,
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-1003',
+    branch: 'bugfix/bug-1003',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: false,
+    useStructuredTool: false,
+  })
+  assert.match(codexPrompt, /最终回复末尾必须附带以下 `json` 代码块/)
+  assert.doesNotMatch(codexPrompt, /调用 `structured_output`/)
+})

@@ -97,7 +97,7 @@ flowchart TD
 从 npm 安装：
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.3.1
+dsh plugin --profile desktop add dsh-git-bugfix@0.3.3
 ```
 
 从本地源码安装：
@@ -138,6 +138,7 @@ dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
 | 自动合入本地分支 | 开启 | 修复完成后自动 `cherry-pick` 到当前 `bugfix/*` 分支；关闭后可先逐条验 Diff 再手动合入 |
 | 编译验证 | 关闭 | 开启后会在修复结束前按仓库 `.agents/skills` 或 `.dsh/skills` 流程做编译检查 |
 | 排查策略 | 及时追问 | 「及时追问」首轮 ≤15 步发现缺信息/有歧义时立刻暂停提问（省 Token），补充后分层放宽至 22/30 步；「深度排查」允许 ≤30 步充分验证后再决定是否提问 |
+| 执行引擎 | DSH 内置子智能体（`spawn`） | 可切换为 `Codex CLI（codex）` 调用 `@deepseek-ai/dsh-subagent-codex`；切换为 `codex` 后权限由该插件自身的 `permissionMode` 控制，不再继承当前对话自动审查 |
 | 并行数 | `1`（范围 `1–8`） | 全局并发上限（批量与「继续修复」共享）；大型仓库建议保持 `1`，避免同时检出多个完整 worktree 占用过多磁盘与内存 |
 
 ### 缺陷状态流转

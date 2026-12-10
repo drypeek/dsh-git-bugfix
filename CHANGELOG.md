@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- **Codex Subagent Engine Support**: Added an **Execution engine** (`subagentProvider`: `spawn` | `codex`) setting to dispatch fixes, project context briefs, and AI conflict resolution through `@deepseek-ai/dsh-subagent-codex`, omitting `outputSchema`/`agentOptions` for `NO_START_CAPABILITIES` providers and parsing trailing fenced `json` result blocks in `interpretResult`.
+
 ## 0.3.2
 
 - **Plugin Detail & Docs**: Expanded `docs/DETAIL.zh.md`, `docs/DETAIL.md`, `locale/*.json`, `README.md`, and `README.en.md` with full feature highlights, quick start, tiered resume budgets, and concurrency notes.

@@ -97,7 +97,7 @@ flowchart TD
 Install from npm:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.3.1
+dsh plugin --profile desktop add dsh-git-bugfix@0.3.3
 ```
 
 Install from local source:
@@ -136,6 +136,7 @@ Each fix attempt uses a unique branch and worktree name. Creating a branch that 
 | Auto-apply to local branch | Enabled | Automatically cherry-picks finished fixes onto `bugfix/*`; disable to inspect diffs first |
 | Build check | Disabled | Runs project build checks defined in `.agents/skills` or `.dsh/skills` before committing |
 | Investigation mode | Ask early | "Ask early" pauses within ~15 steps on round 1 (scaling to 22/30 steps after clarifications); "Thorough" checks up to 30 steps first |
+| Execution engine | DSH built-in (`spawn`) | Switch to `Codex CLI (codex)` to run via `@deepseek-ai/dsh-subagent-codex`; in `codex` mode, permissions follow that plugin's `permissionMode` instead of this chat's auto-review |
 | Concurrency | `1` (`1–8`) | Global limit shared across batch and manual **Continue** runs; keep `1` on large repos to avoid checking out multiple full worktrees simultaneously |
 
 ---

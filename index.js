@@ -248,6 +248,7 @@ export function apply(ctx) {
       commitTemplate: body?.commitTemplate,
       autoApply: body?.autoApply,
       diagnoseMode: body?.diagnoseMode,
+      subagentProvider: body?.subagentProvider,
     }),
   }))
 
