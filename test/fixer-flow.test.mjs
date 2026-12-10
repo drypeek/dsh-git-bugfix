@@ -1700,3 +1700,34 @@ test('subagentProvider codex omits outputSchema and agentOptions and parses JSON
     await repo.remove()
   }
 })
+
+test('integrate ignores untracked files on base branch while still blocking tracked changes', async () => {
+  const repo = await makeRepo('integrate-untracked-base')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { baseBranch: 'main', autoApply: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+
+    await fixer.startSingle(request, record.bugs[0].key)
+    await waitFor(() => record.bugs[0].fix.status === 'applied')
+
+    // Tracked modification on checked-out base branch still blocks integrate.
+    await writeFile(join(repo.path, 'src.txt'), 'export const value = 999\n', 'utf8')
+    await assert.rejects(
+      () => fixer.integrate(request),
+      error => error.code === 'base-busy',
+    )
+
+    // Restoring tracked file and leaving an untracked file allows integrate to succeed.
+    await run(repo.path, ['checkout', '--', 'src.txt'])
+    await writeFile(join(repo.path, 'untracked-notes.txt'), 'local scratch\n', 'utf8')
+    const integrated = await fixer.integrate(request)
+    assert.equal(integrated.merge, null)
+    assert.equal(record.bugs[0].fix.status, 'merged')
+    assert.equal(record.integration.status, 'merged')
+    assert.ok(existsSync(join(repo.path, 'untracked-notes.txt')))
+  } finally {
+    await repo.remove()
+  }
+})
