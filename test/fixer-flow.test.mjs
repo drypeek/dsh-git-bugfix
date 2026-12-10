@@ -19,15 +19,15 @@ test('deleting defects concurrently preserves unrelated queue entries', async ()
     const { store, record, fixer } = await prepare({ context, repo })
     store.importDefects(record, await fixtureBugs())
     const keys = record.bugs.map(bug => bug.key)
-    const releases = []
-    fixer.cleanupDefectArtifacts = () => new Promise(resolve => releases.push(resolve))
+    const releases = new Map()
+    fixer.cleanupDefectArtifacts = (_record, bug) => new Promise(resolve => releases.set(bug.key, resolve))
     const request = { sessionId: 'sess-root', cwd: repo.path }
     const first = fixer.deleteDefect(request, keys[0])
     const second = fixer.deleteDefect(request, keys[1])
-    await waitFor(() => releases.length === 2)
-    releases[0]()
+    await waitFor(() => releases.size === 2)
+    releases.get(keys[0])()
     await first
-    releases[1]()
+    releases.get(keys[1])()
     await second
     assert.deepEqual(record.bugs.map(bug => bug.key), [keys[2]])
   } finally {
