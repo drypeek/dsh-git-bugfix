@@ -8,7 +8,7 @@ An **isolated Git-worktree automated bug-fix workbench plugin** for **DeepSeek H
 
 ## Key Highlights
 
-- **Flexible Import & Screenshot Paste (`Ctrl+V`)**: Supports `.xlsx`, `.csv` (UTF-8 & GB18030), and free-form text in **Replace** or **Append** mode. Paste screenshots directly inside Text Import, Edit Description, and `Needs input` continuation boxes; temporary attachments are auto-cleaned with zero local accumulation.
+- **Flexible Import, Excel Images & Screenshot Paste (`Ctrl+V`)**: Supports `.xlsx` (auto-extracting row-anchored embedded images and `attachmentDir`), `.csv` (UTF-8 & GB18030), and free-form text in **Replace** or **Append** mode. Paste screenshots directly inside Text Import, Edit Description, and `Needs input` continuation boxes; temporary attachments are auto-cleaned with zero local accumulation.
 - **Strict Local Git Worktree Isolation**: Each defect runs in `.dsh-git-bugfix/worktrees/` without touching your active checkout or uncommitted work. `git push`, `git fetch`, and `git pull` are blocked at runtime, and `.dsh-git-bugfix/` is only excluded via `.git/info/exclude`.
 - **Diagnose-First Workflow, Tiered Resume Budget & Incremental Memory**:
   - **Ask early (default)**: Pauses within ≤ 15 steps when key conditions are missing or ambiguous, surfacing **questions to confirm** and **already-located clues** right inside the card. After user clarification, subsequent rounds scale up step limits progressively (≤ 22 steps on round 2, ≤ 30 steps on round 3+).

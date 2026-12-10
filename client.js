@@ -241,6 +241,7 @@ window.__ModuleLoader__.load({
       'bug.requirement': '关联需求',
       'bug.note': '注释信息',
       'bug.link': '缺陷链接',
+      'bug.attachmentDir': '附件目录',
       'bug.plan': '测试计划',
       'bug.files': '修改文件',
       'bug.cause': '原因',
@@ -533,6 +534,7 @@ window.__ModuleLoader__.load({
       'bug.requirement': 'Requirement',
       'bug.note': 'Notes',
       'bug.link': 'Defect link',
+      'bug.attachmentDir': 'Attachment dir',
       'bug.plan': 'Test plan',
       'bug.files': 'Changed files',
       'bug.cause': 'Cause',
@@ -1869,12 +1871,13 @@ window.__ModuleLoader__.load({
           fix.baseSha !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.base')), h('code', { className: 'bf-code' }, fix.baseSha.slice(0, 12))),
           fix.commitSha !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.commit')), h('code', { className: 'bf-code' }, fix.commitSha.slice(0, 12))),
           fix.appliedBy !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.appliedBy')), h('div', null, t(fix.appliedBy === 'auto' ? 'bug.appliedAuto' : 'bug.appliedManual'))),
-          h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.worktree')),
+          (fix.worktree !== '' || fix.startedAt > 0 || fix.attempt > 0) && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.worktree')),
             fix.worktree === ''
               ? h('span', { className: 'bf-muted' }, t('bug.worktreeCleaned'))
               : h('code', { className: 'bf-code bf-break' }, fix.worktree)),
           fix.childSessionId !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.child')), h('code', { className: 'bf-code' }, fix.childSessionId)),
           bug.url !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.link')), h('a', { className: 'bf-link', href: bug.url, target: '_blank', rel: 'noreferrer' }, bug.url)),
+          (bug.attachmentDir ?? '') !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.attachmentDir')), h('span', { className: 'bf-detail-value bf-mono' }, bug.attachmentDir)),
           bug.analysis !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.analysis')), h('div', { className: 'bf-detail-value' }, bug.analysis)),
         ),
       )

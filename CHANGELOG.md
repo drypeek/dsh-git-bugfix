@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **Excel Embedded Image & Attachment Path Support**: Extract row-anchored drawing images (`oneCellAnchor` / `twoCellAnchor`) directly from `.xlsx` sheets into defect attachments (deduplicated on re-import), add generic header aliases for `attachmentDir` (`附件目录` / `附件路径`) and `创建日期` / `提交日期`, and pass `attachmentDir` in the fix prompt with relative/absolute path context.
+- **Worktree Status Display Fix**: Hide the `隔离工作区` (`Worktree`) detail row for freshly imported `idle` defects that have not started yet, instead of misleadingly showing `工作区已清理`.
+
 ## 0.3.3
 
 - **Codex Subagent Engine Support**: Added an **Execution engine** (`subagentProvider`: `spawn` | `codex`) setting to dispatch fixes, project context briefs, and AI conflict resolution through `@deepseek-ai/dsh-subagent-codex`, omitting `outputSchema`/`agentOptions` for `NO_START_CAPABILITIES` providers and parsing trailing fenced `json` result blocks in `interpretResult`.

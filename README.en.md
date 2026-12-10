@@ -28,7 +28,7 @@ Most Git bug-fixing bots (such as GitHub Copilot Coding Agent or SWE-agent) are 
 ## Key Capabilities
 
 ### 1. Flexible Import, Inline Editing & Screenshot Paste
-- **Spreadsheet import (`.xlsx` / `.csv`)**: Recognizes common English/Chinese header aliases (`title`, `summary`, `description`, `问题概述`, `缺陷描述`, etc.) and only requires a title or description column. Supports both UTF-8 and GB18030 CSV files.
+- **Spreadsheet import (`.xlsx` / `.csv`)**: Recognizes common English/Chinese header aliases (`title`, `summary`, `description`, `问题概述`, `缺陷描述`, `附件目录`, etc.) and only requires a title or description column. Automatically extracts row-anchored embedded images from `.xlsx` sheets as defect attachments, passes `attachmentDir` (relative or absolute path) to the agent, and supports both UTF-8 and GB18030 CSV files.
 - **Text import**: Paste any unstructured bug report or stack trace directly into the queue without overwriting existing items.
 - **Paste screenshots (`Ctrl+V`)**: Paste reference screenshots directly in the Edit or Text Import modal. If the active subagent/model does not support vision input, the prompt instructs it to ignore images and proceed with the text description—never halting the run. Temporary images are automatically deleted on completion, clear, or replace-import so **zero local storage accumulates**.
 - **Full queue control**: Supports **Replace** and **Append** imports, inline **Edit description**, **Delete** / **Mark fixed** while idle, **Stop** a single active fix, **Withdraw & re-fix**, **Discard**, and **Clear list**.
@@ -97,7 +97,7 @@ flowchart TD
 Install from npm:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.3.3
+dsh plugin --profile desktop add dsh-git-bugfix@0.4.0
 ```
 
 Install from local source:
@@ -149,7 +149,7 @@ dsh-git-bugfix/
 ├── client.js             # DSH workbench UI, screenshot paste, sidebar diff/conflict viewer
 ├── cordis.patch.yml      # Cordis plugin patch manifest
 ├── lib/
-│   ├── xlsx.js           # Excel (.xlsx) / CSV parser & header alias matching
+│   ├── xlsx.js           # Excel (.xlsx) / CSV parser, header alias matching & row image extraction
 │   ├── git.js            # Git worktree, cherry-pick, conflict extraction & remote guardrails
 │   ├── paths.js          # Plugin-owned path & symlink boundary validation
 │   ├── skills.js         # Target repository bug-fix skill loader
