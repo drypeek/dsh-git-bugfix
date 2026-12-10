@@ -179,6 +179,14 @@ window.__ModuleLoader__.load({
       'action.hideLiveView': '收起进度',
       'action.continue': '继续修复',
       'action.continueHint': '支持直接在输入框内 Ctrl+V 粘贴截图补充说明',
+      'action.feedback': '补充意见并重修',
+      'action.feedbackHint': '输入你的修改意见或问题，在当前进度基础上继续修复（支持 Ctrl+V 粘贴截图）',
+      'action.feedbackAppliedHint': '撤回当前已合入的修复，并按你的新意见重新修复',
+      'action.feedbackSubmit': '提交意见并继续修复',
+      'action.feedbackAppliedSubmit': '撤回并按意见重修',
+      'action.feedbackCancel': '取消',
+      'bug.feedbackTitle': '你的意见 / 问题',
+      'bug.feedbackPlaceholder': '写下哪里还有问题或需要调整的地方，支持 Ctrl+V 粘贴截图…',
       'status.idle': '待修复',
       'status.preparing': '准备中',
       'status.running': '修复中',
@@ -472,6 +480,14 @@ window.__ModuleLoader__.load({
       'action.hideLiveView': 'Hide progress',
       'action.continue': 'Continue fixing',
       'action.continueHint': 'Paste screenshots directly in the box with Ctrl+V',
+      'action.feedback': 'Follow up & re-fix',
+      'action.feedbackHint': 'Provide feedback or issues to continue fixing (supports Ctrl+V screenshots)',
+      'action.feedbackAppliedHint': 'Withdraw the applied fix and re-run with your feedback',
+      'action.feedbackSubmit': 'Submit & continue',
+      'action.feedbackAppliedSubmit': 'Withdraw & re-fix',
+      'action.feedbackCancel': 'Cancel',
+      'bug.feedbackTitle': 'Your feedback / issue',
+      'bug.feedbackPlaceholder': 'Describe what still looks wrong or needs adjustment (Ctrl+V to paste screenshots)…',
       'status.idle': 'Pending',
       'status.preparing': 'Preparing',
       'status.running': 'Fixing',
@@ -1434,6 +1450,7 @@ window.__ModuleLoader__.load({
       const [guidance, setGuidance] = useState('')
       const [guidanceImages, setGuidanceImages] = useState([])
       const [guidanceError, setGuidanceError] = useState('')
+      const [feedbackOpen, setFeedbackOpen] = useState(false)
       const running = status === 'preparing' || status === 'running'
       const now = useTick(running)
       useEffect(() => {
@@ -1463,12 +1480,13 @@ window.__ModuleLoader__.load({
       const canStart = STARTABLE.has(status) && !busy
       const canEditDefect = (status === 'idle' || status === 'stopped' || status === 'failed') && !busy
       const canApply = (status === 'done' || status === 'pending') && fix.commitSha !== '' && !busy
-      const canRetry = (status === 'question' || status === 'failed' || status === 'stopped' || status === 'done' || status === 'pending' || status === 'resolved'
+      const canRetry = (status === 'question' || status === 'failed' || status === 'stopped'
         || (status === 'merged' && integrationActive !== true)) && !busy
       const canDiscard = (status === 'done' || status === 'question' || status === 'failed' || status === 'stopped' || status === 'pending') && !busy
       const canMarkFixed = (status === 'idle' || status === 'stopped' || status === 'failed' || status === 'question') && !busy
       const canDelete = !running && status !== 'applied' && status !== 'conflict' && !busy
       const canWithdraw = status === 'applied' && integrationActive === true && !busy
+      const canFeedback = (status === 'done' || status === 'pending' || status === 'failed' || status === 'stopped' || (status === 'applied' && integrationActive === true)) && !busy
       const files = Array.isArray(fix.files) ? fix.files : []
       const shownFiles = files.slice(0, FILE_DISPLAY_LIMIT)
       const diffAvailable = fix.baseSha !== '' && (fix.commitSha !== '' || fix.worktree !== '')
@@ -1569,6 +1587,15 @@ window.__ModuleLoader__.load({
               title: t('action.applyToBranchHint'),
               ariaLabel: `${t('action.applyToBranch')} ${id}`,
             }, t('action.applyToBranch')),
+            canFeedback && h(Button, {
+              variant: feedbackOpen ? 'primary' : 'ghost',
+              onClick: () => {
+                setFeedbackOpen(value => !value)
+                setGuidanceError('')
+              },
+              title: t(status === 'applied' ? 'action.feedbackAppliedHint' : 'action.feedbackHint'),
+              ariaLabel: `${t('action.feedback')} ${id}`,
+            }, t('action.feedback')),
             canRetry && !confirmRetry && h(Button, {
               variant: 'ghost',
               onClick: () => setConfirmRetry(true),
@@ -1773,18 +1800,22 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        status === 'question' && h('div', { className: 'bf-question', role: 'group', 'aria-label': t('bug.questionTitle') },
-          h('div', { className: 'bf-question-title' }, t('bug.questionTitle')),
-          h('div', { className: 'bf-question-body bf-pre' }, fix.detail === '' ? '（AI 没有提供疑问说明）' : fix.detail),
+        (status === 'question' || (canFeedback && feedbackOpen)) && h('div', {
+          className: 'bf-question',
+          role: 'group',
+          'aria-label': t(status === 'question' ? 'bug.questionTitle' : 'bug.feedbackTitle'),
+        },
+          status === 'question' && h('div', { className: 'bf-question-title' }, t('bug.questionTitle')),
+          status === 'question' && h('div', { className: 'bf-question-body bf-pre' }, fix.detail === '' ? '（AI 没有提供疑问说明）' : fix.detail),
           h('label', { className: 'bf-guidance' },
-            h('span', { className: 'bf-field-label' }, t('bug.guidanceTitle')),
+            h('span', { className: 'bf-field-label' }, t(status === 'question' ? 'bug.guidanceTitle' : 'bug.feedbackTitle')),
             h('textarea', {
               className: 'bf-textarea',
               rows: 3,
               value: guidance,
-              placeholder: t('bug.guidancePlaceholder'),
+              placeholder: t(status === 'question' ? 'bug.guidancePlaceholder' : 'bug.feedbackPlaceholder'),
               disabled: busy,
-              'aria-label': t('bug.guidanceTitle'),
+              'aria-label': t(status === 'question' ? 'bug.guidanceTitle' : 'bug.feedbackTitle'),
               onPaste: async event => {
                 const existingCount = Array.isArray(fix.attachments) ? fix.attachments.length : 0
                 const added = await readClipboardImages(event, existingCount + guidanceImages.length)
@@ -1812,20 +1843,31 @@ window.__ModuleLoader__.load({
           guidanceError !== '' && h('div', { className: 'bf-field-error', role: 'alert' }, guidanceError),
           h('div', { className: 'bf-row bf-row--between' },
             h('div', { className: 'bf-muted' }, t('action.continueHint')),
-            h(Button, {
-              variant: 'primary',
-              disabled: busy,
-              onClick: () => onContinue(
-                bug,
-                guidance,
-                guidanceImages.map(img => ({ name: img.name, mime: img.mime, dataBase64: img.dataBase64 })),
-                setGuidanceError,
-                () => {
-                  setGuidance('')
-                  setGuidanceImages([])
+            h('div', { className: 'bf-row' },
+              status !== 'question' && h(Button, {
+                variant: 'ghost',
+                disabled: busy,
+                onClick: () => {
+                  setFeedbackOpen(false)
+                  setGuidanceError('')
                 },
-              ),
-            }, t('action.continue')),
+              }, t('action.feedbackCancel')),
+              h(Button, {
+                variant: 'primary',
+                disabled: busy,
+                onClick: () => onContinue(
+                  bug,
+                  guidance,
+                  guidanceImages.map(img => ({ name: img.name, mime: img.mime, dataBase64: img.dataBase64 })),
+                  setGuidanceError,
+                  () => {
+                    setGuidance('')
+                    setGuidanceImages([])
+                    setFeedbackOpen(false)
+                  },
+                ),
+              }, t(status === 'question' ? 'action.continue' : (status === 'applied' ? 'action.feedbackAppliedSubmit' : 'action.feedbackSubmit'))),
+            ),
           ),
         ),
         (status === 'failed' || status === 'stopped' || status === 'pending' || status === 'conflict') && (fix.error !== '' || fix.detail !== '') && h('div', {

@@ -330,3 +330,23 @@ test('buildFixPrompt switches to JSON block reporting when useStructuredTool is 
   assert.match(codexPrompt, /最终回复末尾必须附带以下 `json` 代码块/)
   assert.doesNotMatch(codexPrompt, /调用 `structured_output`/)
 })
+
+test('buildFixPrompt includes follow-up guidance in fresh worktree mode without claiming existing changes', () => {
+  const prompt = buildFixPrompt({
+    bug,
+    record,
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-1003',
+    branch: 'bugfix/bug-1003',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: false,
+    resume: false,
+    previousQuestion: '上一轮改了 DiscountService.cs',
+    guidance: '边界条件不对，满减后还要再打折',
+  })
+  assert.match(prompt, /新 worktree，基线干净/)
+  assert.match(prompt, /上一轮改了 DiscountService\.cs/)
+  assert.match(prompt, /边界条件不对，满减后还要再打折/)
+  assert.doesNotMatch(prompt, /当前工作区里已经有上一轮你做的修改/)
+})

@@ -1731,3 +1731,43 @@ test('integrate ignores untracked files on base branch while still blocking trac
     await repo.remove()
   }
 })
+
+test('continueFix allows user feedback on done and applied fixes', async () => {
+  const repo = await makeRepo('continue-done-applied')
+  try {
+    const { context, specs } = fakeContext({
+      results: [
+        { status: 'fixed', summary: '第一版改成 42', detail: '第一版改动说明', files: ['src.txt'], verification: '未验证' },
+        { status: 'fixed', summary: '第二版按意见改成 43', detail: '第二版改动说明', files: ['src.txt'], verification: '未验证' },
+        { status: 'fixed', summary: '第三版撤回后改成 44', detail: '第三版改动说明', files: ['src.txt'], verification: '未验证' },
+      ],
+    })
+    const { store, record, fixer } = await prepare({ context, repo }, { baseBranch: 'main', autoApply: false })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const key = record.bugs[0].key
+
+    await fixer.startSingle(request, key)
+    await waitFor(() => record.bugs[0].fix.status === 'done')
+    const firstWorktree = record.bugs[0].fix.worktree
+
+    // 1. Follow-up on done reuses the same worktree and includes user feedback.
+    await fixer.continueFix(request, key, '第一版边界不对，请再调整')
+    await waitFor(() => record.bugs[0].fix.status === 'done' && record.bugs[0].fix.attempt === 2)
+    assert.equal(record.bugs[0].fix.worktree, firstWorktree)
+    assert.match(specs[1].prompt[0].text, /第一版边界不对，请再调整/)
+    assert.match(specs[1].prompt[0].text, /第一版改动说明/)
+
+    // Apply onto bug-fix branch, then follow up on applied (withdraw + fresh worktree with feedback).
+    await fixer.merge(request, key)
+    assert.equal(record.bugs[0].fix.status, 'applied')
+
+    await fixer.continueFix(request, key, '合入后测出仍有问题，请改用另一种方案')
+    await waitFor(() => record.bugs[0].fix.status === 'done' && record.bugs[0].fix.attempt === 3)
+    assert.match(specs[2].prompt[0].text, /合入后测出仍有问题，请改用另一种方案/)
+    assert.match(specs[2].prompt[0].text, /第二版改动说明/)
+    assert.match(specs[2].prompt[0].text, /新 worktree，基线干净/)
+  } finally {
+    await repo.remove()
+  }
+})
