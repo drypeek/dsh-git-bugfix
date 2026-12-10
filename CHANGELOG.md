@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- **Feedback Re-fix**: Allow follow-up feedback on completed and applied fixes, reserving the task during preparation to prevent duplicate withdrawal and duplicate fix launches.
+
 - **Excel Embedded Image & Attachment Path Support**: Extract row-anchored drawing images (`oneCellAnchor` / `twoCellAnchor`) directly from `.xlsx` sheets into defect attachments (deduplicated on re-import), add generic header aliases for `attachmentDir` (`附件目录` / `附件路径`) and `创建日期` / `提交日期`, and pass `attachmentDir` in the fix prompt with relative/absolute path context.
 - **Worktree Status Display Fix**: Hide the `隔离工作区` (`Worktree`) detail row for freshly imported `idle` defects that have not started yet, instead of misleadingly showing `工作区已清理`.
 

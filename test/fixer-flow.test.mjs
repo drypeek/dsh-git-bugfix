@@ -12,6 +12,54 @@ import { commitAll, makeRepo, run } from './helpers.mjs'
 
 const logger = { warn() {} }
 
+for (const status of ['done', 'applied']) {
+  test(`concurrent feedback on ${status} reserves one task before preparation`, async () => {
+    const repo = await makeRepo(`feedback-reservation-${status}`)
+    let releasePreparation
+    try {
+      const { context, specs } = fakeContext()
+      const { store, record, fixer } = await prepare({ context, repo }, { autoApply: status === 'applied' })
+      store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+      const request = { sessionId: 'sess-root', cwd: repo.path }
+      const bug = record.bugs[0]
+      await fixer.startSingle(request, bug.key)
+      await waitFor(() => bug.fix.status === status && record.runtime.active.size === 0)
+      const gate = new Promise(resolve => { releasePreparation = resolve })
+      let preparing = false
+      if (status === 'applied') {
+        const withdraw = fixer.withdrawAppliedBug.bind(fixer)
+        fixer.withdrawAppliedBug = async (...args) => {
+          preparing = true
+          await gate
+          return withdraw(...args)
+        }
+      } else {
+        const save = store.save.bind(store)
+        let first = true
+        store.save = async (...args) => {
+          if (first) {
+            first = false
+            preparing = true
+            await gate
+          }
+          return save(...args)
+        }
+      }
+      const first = fixer.continueFix(request, bug.key, 'adjust the first fix')
+      await waitFor(() => preparing)
+      await assert.rejects(fixer.continueFix(request, bug.key, 'duplicate feedback'), error => error.code === 'already-running')
+      releasePreparation()
+      await first
+      await waitFor(() => bug.fix.attempt === 2 && bug.fix.status === status && record.runtime.active.size === 0)
+      assert.equal(specs.length, 2)
+      assert.equal(record.runtime.waiters?.size ?? 0, 0)
+    } finally {
+      releasePreparation?.()
+      await repo.remove()
+    }
+  })
+}
+
 test('deleting defects concurrently preserves unrelated queue entries', async () => {
   const repo = await makeRepo('concurrent-delete')
   try {
@@ -1767,6 +1815,62 @@ test('continueFix allows user feedback on done and applied fixes', async () => {
     assert.match(specs[2].prompt[0].text, /合入后测出仍有问题，请改用另一种方案/)
     assert.match(specs[2].prompt[0].text, /第二版改动说明/)
     assert.match(specs[2].prompt[0].text, /新 worktree，基线干净/)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('stopping feedback preparation preserves the completed worktree', async () => {
+  const repo = await makeRepo('stop-feedback-preparation')
+  let release
+  try {
+    const { context, specs } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const bug = record.bugs[0]
+    await fixer.startSingle(request, bug.key)
+    await waitFor(() => bug.fix.status === 'done' && record.runtime.active.size === 0)
+    const originalWorktree = bug.fix.worktree
+    const save = store.save.bind(store)
+    let preparing = false
+    let first = true
+    const gate = new Promise(resolve => { release = resolve })
+    store.save = async (...args) => {
+      if (first) { first = false; preparing = true; await gate }
+      return save(...args)
+    }
+    const continuation = fixer.continueFix(request, bug.key, 'adjust fix')
+    await waitFor(() => preparing)
+    await fixer.stop(request, bug.key)
+    release()
+    await continuation
+    await waitFor(() => record.runtime.active.size === 0 && (record.runtime.waiters?.size ?? 0) === 0)
+    assert.equal(specs.length, 1)
+    assert.equal(bug.fix.status, 'stopped')
+    assert.equal(existsSync(originalWorktree), true)
+  } finally {
+    release?.()
+    await repo.remove()
+  }
+})
+
+test('duplicate public withdrawal cannot reset the preceding fix', async () => {
+  const repo = await makeRepo('duplicate-withdrawal')
+  try {
+    const { context } = fakeContext({ perBugFile: true })
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 2))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    for (const bug of record.bugs) {
+      await fixer.startSingle(request, bug.key)
+      await waitFor(() => bug.fix.status === 'applied' && record.runtime.active.size === 0)
+    }
+    const expectedHead = record.bugs[0].fix.appliedCommitSha
+    const key = record.bugs[1].key
+    const results = await Promise.allSettled([fixer.withdraw(request, key), fixer.withdraw(request, key)])
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+    assert.equal((await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim(), expectedHead)
   } finally {
     await repo.remove()
   }
