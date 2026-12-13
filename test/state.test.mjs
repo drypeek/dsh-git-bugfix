@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -20,6 +21,114 @@ test('failed persistence rejects and a later save can recover', async () => {
     await rm(target, { recursive: true })
     await store.save(record)
     assert.equal(JSON.parse(await readFile(target, 'utf8')).version, 1)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('concurrent cold starts share one in-memory repository record', async () => {
+  const repo = await makeRepo('state-concurrent-load')
+  try {
+    const store = new RepoStore({ ctx: {}, logger })
+    const resolved = await Promise.all(
+      Array.from({ length: 8 }, () => store.ensure(repo.path)),
+    )
+    assert.equal(new Set(resolved.map(item => item.record)).size, 1)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('a malformed state file is reported and never replaced by an empty state', async () => {
+  const repo = await makeRepo('state-corrupt')
+  try {
+    const stateDir = join(repo.path, '.dsh-git-bugfix')
+    const statePath = join(stateDir, 'state.json')
+    await mkdir(stateDir, { recursive: true })
+    const original = '{ this is not valid json'
+    await writeFile(statePath, original, 'utf8')
+    const store = new RepoStore({ ctx: {}, logger })
+    await assert.rejects(
+      store.ensure(repo.path),
+      error => error.code === 'state-corrupt',
+    )
+    assert.equal(await readFile(statePath, 'utf8'), original)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('an oversized state file is rejected without being replaced', async () => {
+  const repo = await makeRepo('state-too-large')
+  try {
+    const stateDir = join(repo.path, '.dsh-git-bugfix')
+    const statePath = join(stateDir, 'state.json')
+    await mkdir(stateDir, { recursive: true })
+    const original = Buffer.alloc(32 * 1024 * 1024 + 1, 0x20)
+    await writeFile(statePath, original)
+    const store = new RepoStore({ ctx: {}, logger })
+    await assert.rejects(
+      store.ensure(repo.path),
+      error => error.code === 'state-too-large',
+    )
+    assert.equal((await readFile(statePath)).length, original.length)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('state directories redirected by a junction are rejected', async t => {
+  const repo = await makeRepo('state-junction')
+  try {
+    const outside = join(repo.path, 'outside-state')
+    await mkdir(outside)
+    try {
+      await symlink(outside, join(repo.path, '.dsh-git-bugfix'), 'junction')
+    } catch (error) {
+      if (error?.code === 'EPERM') {
+        t.skip('Windows junction creation requires the test process to have link privileges')
+        return
+      }
+      throw error
+    }
+    const store = new RepoStore({ ctx: {}, logger })
+    await assert.rejects(
+      store.ensure(repo.path),
+      error => error.code === 'state-path-invalid',
+    )
+    assert.equal(existsSync(join(outside, 'state.json')), false)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('owned branch metadata persists and old per-defect branches are recovered', async () => {
+  const repo = await makeRepo('state-owned-branches')
+  try {
+    const stateDir = join(repo.path, '.dsh-git-bugfix')
+    const statePath = join(stateDir, 'state.json')
+    await mkdir(stateDir, { recursive: true })
+    await writeFile(statePath, JSON.stringify({
+      version: 1,
+      bugs: [{
+        key: 'bug-1',
+        row: 1,
+        id: '1',
+        title: 'old',
+        fix: {
+          status: 'done',
+          branch: 'bugfix/bug-1-a1b2c3',
+          baseSha: 'base-sha',
+        },
+      }],
+    }), 'utf8')
+    const store = new RepoStore({ ctx: {}, logger })
+    const record = (await store.ensure(repo.path)).record
+    assert.equal(record.ownedBranches['bugfix/bug-1-a1b2c3'], 'base-sha')
+    record.ownedBranches['bugfix/round-2026'] = 'round-sha'
+    await store.save(record)
+    const stored = JSON.parse(await readFile(statePath, 'utf8'))
+    assert.equal(stored.ownedBranches['bugfix/round-2026'], 'round-sha')
   } finally {
     await repo.remove()
   }

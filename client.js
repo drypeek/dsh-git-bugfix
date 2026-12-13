@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
       applyAll: '/api/dsh-git-bugfix/apply-all',
       mergeContinue: '/api/dsh-git-bugfix/merge/continue',
       mergeAbort: '/api/dsh-git-bugfix/merge/abort',
+      mergeAiCancel: '/api/dsh-git-bugfix/merge/ai-cancel',
       mergeAiResolve: '/api/dsh-git-bugfix/merge/ai-resolve',
       integrate: '/api/dsh-git-bugfix/integrate',
       integrationReset: '/api/dsh-git-bugfix/integration/reset',
@@ -308,6 +309,8 @@ window.__ModuleLoader__.load({
       'merge.hideMessage': '收起详情',
       'merge.aiResolve': 'AI 解决冲突',
       'merge.aiResolving': 'AI 正在解决…',
+      'merge.aiCancel': '停止 AI 解决',
+      'merge.aiCancelling': '正在停止…',
       'merge.aiGuidancePlaceholder': '可选：输入对 AI 解决冲突的指导意见（如保留双方逻辑 / 以某方为准）',
       'merge.continue': '继续合并',
       'merge.abort': '中止合并',
@@ -331,6 +334,7 @@ window.__ModuleLoader__.load({
       'notice.integrated': '已把 bug-fix 分支合并到基线分支（本地提交，未推送）',
       'notice.continued': '已继续合并',
       'notice.aborted': '已中止合并，可重试应用',
+      'notice.aiCancelled': '已停止 AI 冲突处理，请检查并继续或中止合并',
       'notice.discarded': '已丢弃缺陷 {id} 的修复并重置为待修复',
       'notice.markedFixed': '已将 {id} 标记为已修复',
       'notice.deleted': '已删除 {id}',
@@ -609,6 +613,8 @@ window.__ModuleLoader__.load({
       'merge.hideMessage': 'Hide details',
       'merge.aiResolve': 'Resolve with AI',
       'merge.aiResolving': 'AI resolving…',
+      'merge.aiCancel': 'Stop AI resolution',
+      'merge.aiCancelling': 'Stopping…',
       'merge.aiGuidancePlaceholder': 'Optional: guidance for AI conflict resolution (e.g. keep both / prefer X)',
       'merge.continue': 'Continue merge',
       'merge.abort': 'Abort merge',
@@ -632,6 +638,7 @@ window.__ModuleLoader__.load({
       'notice.integrated': 'Merged the bug-fix branch into the base branch (local commit, not pushed)',
       'notice.continued': 'Merge continued',
       'notice.aborted': 'Merge aborted; you can apply again',
+      'notice.aiCancelled': 'AI conflict resolution stopped; review the files, then continue or abort the merge',
       'notice.started': 'Started fixing',
       'notice.discarded': 'Discarded defect {id} fix and reset to pending',
       'notice.markedFixed': 'Marked {id} as fixed',
@@ -994,10 +1001,10 @@ window.__ModuleLoader__.load({
 
     /**
      * The merge-conflict banner with compact file list, AI resolve, and continue/abort controls.
-     * @param {{ merge: object, bug: object | undefined, t: Function, busy: boolean, resolvingAi: boolean, onOpenConflictFile: Function, onAiResolve: Function, onContinue: Function, onAbort: Function }} props - banner facts.
+     * @param {{ merge: object, bug: object | undefined, t: Function, busy: boolean, resolvingAi: boolean, cancellingAi: boolean, onOpenConflictFile: Function, onAiResolve: Function, onCancelAi: Function, onContinue: Function, onAbort: Function }} props - banner facts.
      * @returns {object} element.
      */
-    function MergeBanner({ merge, bug, t, busy, resolvingAi, onOpenConflictFile, onAiResolve, onContinue, onAbort }) {
+    function MergeBanner({ merge, bug, t, busy, resolvingAi, cancellingAi, onOpenConflictFile, onAiResolve, onCancelAi, onContinue, onAbort }) {
       const [showAllFiles, setShowAllFiles] = useState(false)
       const [showMessage, setShowMessage] = useState(false)
       const [guidance, setGuidance] = useState('')
@@ -1051,8 +1058,10 @@ window.__ModuleLoader__.load({
           onChange: event => setGuidance(event.target.value),
         }),
         h('div', { className: 'bf-row' },
-          h('button', { type: 'button', className: 'bf-btn bf-btn--primary', disabled: busy || resolvingAi, onClick: () => onAiResolve(guidance) },
-            resolvingAi ? t('merge.aiResolving') : t('merge.aiResolve')),
+          resolvingAi
+            ? h('button', { type: 'button', className: 'bf-btn bf-btn--danger', disabled: cancellingAi, onClick: onCancelAi },
+                cancellingAi ? t('merge.aiCancelling') : t('merge.aiCancel'))
+            : h('button', { type: 'button', className: 'bf-btn bf-btn--primary', disabled: busy, onClick: () => onAiResolve(guidance) }, t('merge.aiResolve')),
           h('button', { type: 'button', className: 'bf-btn', disabled: busy || resolvingAi, onClick: onContinue }, t('merge.continue')),
           h('button', { type: 'button', className: 'bf-btn bf-btn--danger', disabled: busy || resolvingAi, onClick: onAbort }, t('merge.abort')),
         ),
@@ -1918,7 +1927,7 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'bf-muted' }, t('bug.worktreeCleaned'))
               : h('code', { className: 'bf-code bf-break' }, fix.worktree)),
           fix.childSessionId !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.child')), h('code', { className: 'bf-code' }, fix.childSessionId)),
-          bug.url !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.link')), h('a', { className: 'bf-link', href: bug.url, target: '_blank', rel: 'noreferrer' }, bug.url)),
+          /^https?:\/\//i.test(bug.url) && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.link')), h('a', { className: 'bf-link', href: bug.url, target: '_blank', rel: 'noreferrer' }, bug.url)),
           (bug.attachmentDir ?? '') !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.attachmentDir')), h('span', { className: 'bf-detail-value bf-mono' }, bug.attachmentDir)),
           bug.analysis !== '' && h('div', { className: 'bf-detail-row' }, h('span', { className: 'bf-detail-label' }, t('bug.analysis')), h('div', { className: 'bf-detail-value' }, bug.analysis)),
         ),
@@ -1960,6 +1969,7 @@ window.__ModuleLoader__.load({
         const [importMode, setImportMode] = useState('replace')
         const [clearConfirm, setClearConfirm] = useState(false)
         const [resolvingAi, setResolvingAi] = useState(false)
+        const [cancellingAi, setCancellingAi] = useState(false)
         const [resetIntegrationConfirm, setResetIntegrationConfirm] = useState(false)
         const fileInputRef = useRef(null)
         const previousBatchRunning = useRef(null)
@@ -2187,6 +2197,20 @@ window.__ModuleLoader__.load({
           }
         }, [call, load, setActionError, setNotice, t])
 
+        const onCancelAiResolve = useCallback(async () => {
+          setCancellingAi(true)
+          try {
+            const response = await call(API.mergeAiCancel, {})
+            if (response !== undefined) {
+              setNotice(t('notice.aiCancelled'))
+              await load()
+            }
+          } finally {
+            setCancellingAi(false)
+            setResolvingAi(false)
+          }
+        }, [call, load, setCancellingAi, setNotice, setResolvingAi, t])
+
         const onApplyAll = useCallback(async () => {
           const response = await call(API.applyAll, {})
           if (response !== undefined && response.merge === null) {
@@ -2305,8 +2329,10 @@ window.__ModuleLoader__.load({
             t,
             busy,
             resolvingAi: resolvingAi || merge?.aiResolving === true,
+            cancellingAi: cancellingAi || merge?.aiCancelling === true,
             onOpenConflictFile,
             onAiResolve: onAiResolveMerge,
+            onCancelAi: onCancelAiResolve,
             onContinue: onContinueMerge,
             onAbort: onAbortMerge,
           }),

@@ -918,7 +918,10 @@ test('conflictFile previews markers and resolveMergeWithAi resolves and complete
                   async dispose() {},
                 }
               }
-              // 3rd call: AI conflict resolver running in record.merge.dir
+              // Cancel the first resolver, then retry in the same conflicted worktree.
+              if (callIndex === 3) {
+                return { result: new Promise(() => {}), async dispose() {} }
+              }
               resolvePrompt = spec.prompt[0].text
               await writeFile(join(spec.cwd, 'src.txt'), 'export const value = 999\n', 'utf8')
               return {
@@ -949,7 +952,16 @@ test('conflictFile previews markers and resolveMergeWithAi resolves and complete
     assert.equal(preview.comparison.kind, 'conflict')
     assert.ok(preview.comparison.lines.some(line => line.startsWith('<<<<<<<')))
 
-    const ai = await fixer.resolveMergeWithAi({ sessionId: 'sess-root', cwd: repo.path }, '优先保留 bug-2 的 999')
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const resolving = assert.rejects(fixer.resolveMergeWithAi(request), error => error.code === 'fix-aborted')
+    await waitFor(() => record.runtime.mergeAi?.activation !== undefined)
+    await fixer.cancelMergeAi(request)
+    await resolving
+    assert.equal(record.runtime.mergeAi, null)
+    assert.equal(record.merge.aiResolving, false)
+    assert.equal(record.bugs[1].fix.status, 'conflict')
+    assert.equal((await run(record.merge.dir, ['rev-parse', 'HEAD'])).stdout.trim(), record.bugs[0].fix.appliedCommitSha)
+    const ai = await fixer.resolveMergeWithAi(request, '优先保留 bug-2 的 999')
     assert.match(resolvePrompt, /用户的合并指导意见/)
     assert.match(resolvePrompt, /优先保留 bug-2 的 999/)
     assert.equal(ai.resolved, true)
@@ -1871,6 +1883,259 @@ test('duplicate public withdrawal cannot reset the preceding fix', async () => {
     const results = await Promise.allSettled([fixer.withdraw(request, key), fixer.withdraw(request, key)])
     assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
     assert.equal((await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim(), expectedHead)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('clear does not delete an unrelated user-owned bugfix branch', async () => {
+  const repo = await makeRepo('clear-preserves-user-branch')
+  try {
+    const { context } = fakeContext()
+    const { fixer } = await prepare({ context, repo })
+    await run(repo.path, ['branch', 'bugfix/bug-manual'])
+    const before = await run(repo.path, ['rev-parse', 'refs/heads/bugfix/bug-manual'])
+    assert.equal(before.code, 0)
+
+    await fixer.clear({ sessionId: 'sess-root', cwd: repo.path })
+
+    const after = await run(repo.path, ['rev-parse', 'refs/heads/bugfix/bug-manual'])
+    assert.equal(after.code, 0)
+    assert.equal(after.stdout.trim(), before.stdout.trim())
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('withdraw rejects an integration worktree that was switched to another branch', async () => {
+  const repo = await makeRepo('withdraw-branch-drift')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const bug = record.bugs[0]
+    await fixer.startSingle(request, bug.key)
+    await waitFor(() => bug.fix.status === 'applied' && record.runtime.active.size === 0)
+    const originalHead = (await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim()
+    const switched = await run(record.integration.worktree, ['switch', '-c', 'user-withdraw-branch'])
+    assert.equal(switched.code, 0, switched.stderr)
+
+    await assert.rejects(
+      () => fixer.withdraw(request, bug.key),
+      error => error instanceof Error && /分支|工作区|branch|worktree/i.test(error.message),
+    )
+    assert.equal(bug.fix.status, 'applied')
+    assert.equal((await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim(), originalHead)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('replace import is blocked while an applied fix integration is active', async () => {
+  const repo = await makeRepo('replace-import-applied')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const originalKey = record.bugs[0].key
+    await fixer.startSingle(request, originalKey)
+    await waitFor(() => record.bugs[0].fix.status === 'applied' && record.runtime.active.size === 0)
+    const bytes = await readFile(new URL('./fixtures/bugs.xlsx', import.meta.url))
+
+    const isActiveIntegrationError = error => error instanceof Error
+      && (error.code === 'integration-active' || /bug-fix|覆盖|分支|合入/.test(error.message))
+    await assert.rejects(
+      () => fixer.importText(request, { mode: 'replace', title: 'replacement', content: 'replacement description' }),
+      isActiveIntegrationError,
+    )
+    await assert.rejects(
+      () => fixer.importExcel(request, bytes, 'replace', 'bugs.xlsx'),
+      isActiveIntegrationError,
+    )
+    assert.equal(record.bugs.length, 1)
+    assert.equal(record.bugs[0].key, originalKey)
+    assert.equal(record.bugs[0].fix.status, 'applied')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('concurrent initial starts create only one fix task', async () => {
+  const repo = await makeRepo('concurrent-initial-start')
+  try {
+    const { context, specs } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: false, parallel: 2 })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const key = record.bugs[0].key
+    const starts = await Promise.allSettled([fixer.startSingle(request, key), fixer.startSingle(request, key)])
+    assert.equal(starts.filter(result => result.status === 'fulfilled').length, 1)
+    assert.equal(starts.filter(result => result.status === 'rejected').length, 1)
+    await waitFor(() => record.runtime.active.size === 0 && record.bugs[0].fix.status !== 'preparing' && record.bugs[0].fix.status !== 'running')
+
+    assert.equal(specs.length, 1)
+    const branches = await run(repo.path, ['for-each-ref', '--format=%(refname)', 'refs/heads/bugfix/bug-1003-*'])
+    assert.equal(branches.stdout.trim().split(/\r?\n/).filter(Boolean).length, 1)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('concurrent retries create only one replacement task', async () => {
+  const repo = await makeRepo('concurrent-retry')
+  try {
+    const { context, specs } = fakeContext({
+      results: [null, { status: 'fixed', summary: '重试完成', detail: '重试成功', files: ['src.txt'], verification: '未验证' }],
+    })
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: false, parallel: 2 })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const key = record.bugs[0].key
+    await fixer.startSingle(request, key)
+    await waitFor(() => record.runtime.active.size === 0 && record.bugs[0].fix.status === 'failed')
+
+    const retries = await Promise.allSettled([fixer.retry(request, key), fixer.retry(request, key)])
+    assert.equal(retries.filter(result => result.status === 'fulfilled').length, 1)
+    assert.equal(retries.filter(result => result.status === 'rejected').length, 1)
+    await waitFor(() => record.runtime.active.size === 0 && record.bugs[0].fix.status !== 'preparing' && record.bugs[0].fix.status !== 'running')
+    assert.equal(specs.length, 2)
+    assert.equal(record.bugs[0].fix.status, 'done')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('concurrent manual merges apply a completed fix only once', async () => {
+  const repo = await makeRepo('concurrent-manual-merge')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: false })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const bug = record.bugs[0]
+    await fixer.startSingle(request, bug.key)
+    await waitFor(() => bug.fix.status === 'done' && record.runtime.active.size === 0)
+
+    const results = await Promise.allSettled([fixer.merge(request, bug.key), fixer.merge(request, bug.key)])
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+    assert.equal(results.filter(result => result.status === 'rejected').length, 1)
+    assert.equal(bug.fix.status, 'applied')
+    const commits = await run(record.integration.worktree, ['rev-list', '--count', `${record.integration.baseSha}..HEAD`])
+    assert.equal(commits.stdout.trim(), '1')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('verification reports containing a failure pause instead of auto-applying', async () => {
+  const repo = await makeRepo('verification-mixed-failure')
+  try {
+    const { context } = fakeContext({
+      results: [{
+        status: 'fixed',
+        summary: '修改完成',
+        detail: '代码已更新',
+        files: ['src.txt'],
+        verification: '编译通过，0 个错误，但测试失败',
+      }],
+    })
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    await fixer.updateSettings(request, { verify: true })
+    const bug = record.bugs[0]
+    await fixer.startSingle(request, bug.key)
+    await waitFor(() => record.runtime.active.size === 0 && bug.fix.status !== 'running' && bug.fix.status !== 'preparing')
+
+    assert.equal(bug.fix.status, 'question')
+    assert.equal(bug.fix.verificationVerdict, 'fail')
+    assert.equal(record.integration, null)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('identical fixes skip an empty pick and withdrawing the duplicate preserves the first', async () => {
+  const repo = await makeRepo('duplicate-empty-pick')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 2))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    for (const bug of record.bugs) {
+      await fixer.startSingle(request, bug.key)
+      await waitFor(() => record.runtime.active.size === 0)
+      assert.equal(bug.fix.status, 'applied', bug.fix.error)
+    }
+    const [first, second] = record.bugs
+    assert.equal(second.fix.appliedWithoutCommit, true)
+    assert.equal(second.fix.appliedCommitSha, '')
+    // A 0.4.0 state file predates the branch ownership map.
+    const stateFile = join(repo.path, '.dsh-git-bugfix', 'state.json')
+    await store.save(record)
+    const legacy = JSON.parse(await readFile(stateFile, 'utf8'))
+    delete legacy.ownedBranches
+    await writeFile(stateFile, JSON.stringify(legacy))
+    const restarted = new Fixer({ ctx: context, store: new RepoStore({ ctx: context, logger }), autoBrief: false })
+    await restarted.withdraw(request, second.key)
+    assert.equal((await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim(), first.fix.appliedCommitSha)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('failed attachment cleanup retains its reference and can be retried', async () => {
+  const repo = await makeRepo('attachment-retry')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const bug = record.bugs[0]
+    const relative = '.dsh-git-bugfix/attachments/example/image.png'
+    const target = join(repo.path, relative)
+    await mkdir(target, { recursive: true })
+    bug.fix.attachments = [{ path: relative, name: 'image.png', mime: 'image/png' }]
+    await fixer.cleanupBugAttachments(repo.path, bug, record)
+    assert.equal(record.cleanupWarnings.length, 1)
+    assert.equal(bug.fix.attachments.length, 1)
+    const { rmdir } = await import('node:fs/promises')
+    await rmdir(target)
+    await writeFile(target, 'image')
+    await fixer.retryCleanup({ sessionId: 'sess-root', cwd: repo.path })
+    assert.equal(record.cleanupWarnings.length, 0)
+    assert.equal(bug.fix.attachments.length, 0)
+    assert.equal(existsSync(target), false)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('cleanup respects Git worktree locks and preserves unregistered nonempty directories', async () => {
+  const repo = await makeRepo('locked-cleanup')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const bug = record.bugs[0]
+    await fixer.startSingle(request, bug.key)
+    await waitFor(() => record.runtime.active.size === 0)
+    const dir = bug.fix.worktree
+    assert.equal((await run(repo.path, ['worktree', 'lock', dir])).code, 0)
+    const before = await readFile(join(dir, 'src.txt'), 'utf8')
+    try {
+      assert.equal(await fixer.safeRemoveWorktree(record, dir, bug.fix.branch), false)
+      assert.equal(await readFile(join(dir, 'src.txt'), 'utf8'), before)
+    } finally {
+      await run(repo.path, ['worktree', 'unlock', dir])
+    }
+    const orphan = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'manual')
+    await mkdir(orphan)
+    await writeFile(join(orphan, 'personal.txt'), 'keep')
+    assert.equal(await fixer.safeRemoveWorktree(record, orphan), false)
+    assert.equal(await readFile(join(orphan, 'personal.txt'), 'utf8'), 'keep')
   } finally {
     await repo.remove()
   }

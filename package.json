@@ -1,6 +1,6 @@
 {
   "name": "dsh-git-bugfix",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/drypeek/dsh-git-bugfix.git"
@@ -32,7 +32,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check client.js",
-    "test": "node --test test/xlsx.test.mjs test/git.test.mjs test/state.test.mjs test/fixer.test.mjs test/fixer-flow.test.mjs test/client.test.mjs test/package.test.mjs"
+    "test": "node --test test/xlsx.test.mjs test/git.test.mjs test/state.test.mjs test/fixer.test.mjs test/fixer-flow.test.mjs test/client.test.mjs test/package.test.mjs test/cancel.test.mjs"
   },
   "exports": {
     ".": "./index.js",

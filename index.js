@@ -196,6 +196,8 @@ export function apply(ctx) {
 
   route('/api/dsh-git-bugfix/merge/abort', 'POST', 'json', async ({ facts }) => ({ ok: true, state: await fixer.abortMerge(facts) }))
 
+  route('/api/dsh-git-bugfix/merge/ai-cancel', 'POST', 'json', async ({ facts }) => ({ ok: true, state: await fixer.cancelMergeAi(facts) }))
+
   route('/api/dsh-git-bugfix/merge/ai-resolve', 'POST', 'json', async ({ facts, body }) => {
     const guidance = typeof body?.guidance === 'string' ? body.guidance.trim() : ''
     const result = await fixer.resolveMergeWithAi(facts, guidance)

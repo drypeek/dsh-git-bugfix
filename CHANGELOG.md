@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- Check worktree identity and expected commits before modifying Git state. Cleanup no longer sweeps branches by name.
+- Prevent duplicate starts, retries and applies. Skip empty picks safely and block replacement imports during an active integration.
+- Require an explicit passing report when verification is enabled. Allow users to stop AI conflict resolution before commit.
+- Share concurrent repository loads, protect unreadable state files and redirected paths, and support retrying attachment cleanup.
+- Extract prompt construction, verification and branch lifecycle helpers from the scheduler.
+
 ## 0.4.0
 
 - **Feedback Re-fix**: Allow follow-up feedback on completed and applied fixes, reserving the task during preparation to prevent duplicate withdrawal and duplicate fix launches.

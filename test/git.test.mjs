@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import {
   abortCherryPick,
   applyFixCommit,
+  assertManagedWorktree,
   branchState,
   changedFiles,
   commitAll as commitWorktree,
@@ -107,6 +108,36 @@ test('a fix worktree stays invisible to the main git status', async () => {
   }
 })
 
+test('assertManagedWorktree only accepts the registered worktree and expected branch', async () => {
+  const repo = await makeRepo('managed-worktree-guard')
+  try {
+    const info = await resolveRepo(repo.path)
+    const worktreePath = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'bug-guard')
+    const created = await createWorktree({
+      root: repo.path,
+      worktreePath,
+      branch: 'bugfix/bug-guard',
+      baseSha: info.head,
+    })
+    assert.equal(created.ok, true, created.message)
+    const managed = await assertManagedWorktree(repo.path, worktreePath, 'bugfix/bug-guard', 'worktrees')
+    assert.equal(managed.branch, 'bugfix/bug-guard')
+    await assert.rejects(
+      assertManagedWorktree(repo.path, worktreePath, 'bugfix/other', 'worktrees'),
+      /当前分支不是预期分支/,
+    )
+    await assert.rejects(
+      assertManagedWorktree(repo.path, join(repo.path, 'unmanaged'), 'main', ''),
+      /不存在|未在当前仓库注册/,
+    )
+    // The repository root is a registered, legitimate external base worktree.
+    const base = await assertManagedWorktree(repo.path, repo.path, 'main', '')
+    assert.equal(base.branch, 'main')
+  } finally {
+    await repo.remove()
+  }
+})
+
 test('applying a fix commit cherry-picks it onto the current branch locally', async () => {
   const repo = await makeRepo('merge')
   try {
@@ -132,6 +163,29 @@ test('applying a fix commit cherry-picks it onto the current branch locally', as
     assert.equal(state.branch, 'main')
     assert.equal(state.clean, true)
     await deleteBranch(repo.path, 'bugfix/bug-2')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('an already-applied commit is safely skipped as an empty cherry-pick', async () => {
+  const repo = await makeRepo('empty-cherry-pick')
+  try {
+    const info = await resolveRepo(repo.path)
+    const worktreePath = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'bug-empty')
+    const created = await createWorktree({ root: repo.path, worktreePath, branch: 'bugfix/bug-empty', baseSha: info.head })
+    assert.equal(created.ok, true, created.message)
+    await writeFile(join(worktreePath, 'src.txt'), 'export const value = 10\n', 'utf8')
+    const fix = await commitWorktree(worktreePath, 'fix(bug-empty): value')
+    assert.equal(fix.ok, true, fix.message)
+    const first = await applyFixCommit(repo.path, fix.sha)
+    assert.equal(first.ok, true, first.message)
+    const second = await applyFixCommit(repo.path, fix.sha)
+    assert.equal(second.ok, true, second.message)
+    assert.equal(second.skipped, true)
+    assert.equal(await pendingOperation(repo.path), '')
+    await removeWorktree(repo.path, worktreePath)
+    await deleteBranch(repo.path, 'bugfix/bug-empty')
   } finally {
     await repo.remove()
   }

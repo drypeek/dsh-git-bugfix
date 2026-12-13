@@ -21,7 +21,7 @@ Most Git bug-fixing bots (such as GitHub Copilot Coding Agent or SWE-agent) are 
 
 - **Defects arrive outside GitHub Issues**: In QA acceptance rounds, intranet/enterprise environments, or client delivery projects, bug reports often arrive as **Excel/CSV exports, pasted screenshots, or ad-hoc error logs**—no cloud Issues, webhooks, or CI runners required.
 - **Fixing 5–20 bugs in one chat quickly tangles your working tree**: Asking an AI chat to fix multiple issues sequentially in your main checkout mixes unrelated diffs together, risks dirtying uncommitted work, and makes reverting a single fix painful. This plugin isolates every defect in its own temporary Git worktree, creates one commit per fix onto a shared local `bugfix/*` branch, and lets you inspect diffs or **withdraw & re-fix** any single item cleanly.
-- **Zero infrastructure & intranet-friendly**: No external server, API bot, or remote repo permissions needed. Remote operations (`git push`, `fetch`, `pull`) are blocked at runtime—everything stays safely on your local machine until you choose to merge.
+- **Zero infrastructure & intranet-friendly**: No external server, API bot, or remote repo permissions needed. The plugin runs local Git operations. Configure host and external agent permissions for your project.
 
 ---
 
@@ -30,12 +30,12 @@ Most Git bug-fixing bots (such as GitHub Copilot Coding Agent or SWE-agent) are 
 ### 1. Flexible Import, Inline Editing & Screenshot Paste
 - **Spreadsheet import (`.xlsx` / `.csv`)**: Recognizes common English/Chinese header aliases (`title`, `summary`, `description`, `问题概述`, `缺陷描述`, `附件目录`, etc.) and only requires a title or description column. Automatically extracts row-anchored embedded images from `.xlsx` sheets as defect attachments, passes `attachmentDir` (relative or absolute path) to the agent, and supports both UTF-8 and GB18030 CSV files.
 - **Text import**: Paste any unstructured bug report or stack trace directly into the queue without overwriting existing items.
-- **Paste screenshots (`Ctrl+V`)**: Paste reference screenshots directly in the Edit or Text Import modal. If the active subagent/model does not support vision input, the prompt instructs it to ignore images and proceed with the text description—never halting the run. Temporary images are automatically deleted on completion, clear, or replace-import so **zero local storage accumulates**.
+- **Paste screenshots (`Ctrl+V`)**: Paste reference screenshots directly in the Edit or Text Import modal. If the active subagent/model does not support vision input, the prompt instructs it to ignore images and proceed with the text description—never halting the run. Images are cleaned up on integration, clear, or removal during replacement. Failed cleanup can be retried.
 - **Full queue control**: Supports **Replace** and **Append** imports, inline **Edit description**, **Delete** / **Mark fixed** while idle, **Stop** a single active fix, **Withdraw & re-fix**, **Discard**, and **Clear list**.
 
 ### 2. Safe Local Isolation via Git Worktrees
 - **Isolated temporary worktrees**: Every defect runs in its own temporary Git worktree under `.dsh-git-bugfix/worktrees/` branched from your selected **base branch**—your current working directory and uncommitted changes are never touched.
-- **Zero remote operations**: `git push`, `git fetch`, and `pull` are blocked at runtime. All commits and merges remain strictly local.
+- **Zero remote operations**: The plugin’s Git wrapper refuses `push`, `fetch`, and `pull`. Host and environment permissions govern network access for agents, scripts, and Git hooks.
 - **Clean repository footprint**: Runtime artifacts under `.dsh-git-bugfix/` are excluded via `.git/info/exclude`, never modifying your project's `.gitignore`.
 
 ### 3. One Local `bugfix/*` Branch & AI Conflict Resolution
@@ -97,8 +97,10 @@ flowchart TD
 Install from npm:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.4.0
+dsh plugin --profile desktop add dsh-git-bugfix@0.4.1
 ```
+
+Merge or abandon the active integration branch before replacing the list. Appending remains available. With verification enabled, only an explicit pass permits automatic commit. Stopping AI conflict resolution leaves edits in place for manual review.
 
 Install from local source:
 
