@@ -106,13 +106,18 @@ Install from local source:
 
 ```bash
 git clone https://github.com/drypeek/dsh-git-bugfix.git
+cd dsh-git-bugfix
+npm ci
+npm run build
 dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
 ```
+
+The source repository does not commit the generated `dist/` directory. Before adding a local link, and after changing TypeScript source files, run `npm ci` once for dependencies and then `npm run build`. Running `npm pack` builds both `dist/index.js` and `dist/client.js` automatically.
 
 > [!TIP]
 > If you previously installed the older `dsh-bugfix` package name, run `dsh plugin --profile desktop remove dsh-bugfix` first before adding `dsh-git-bugfix`.
 
-Restart DSH after host-side changes (`index.js`, `lib/`); refresh the page after browser-side changes (`client.js`).
+After changing host-side TypeScript (`src/index.ts`, `src/lib/`), run `npm run build` and restart DSH. After changing browser-side TypeScript (`src/client/`), run `npm run build` and refresh the DSH page.
 
 ---
 
@@ -147,16 +152,11 @@ Each fix attempt uses a unique branch and worktree name. Creating a branch that 
 
 ```text
 dsh-git-bugfix/
-├── index.js              # DSH host plugin entry, HTTP API routes, subagent adapter
-├── client.js             # DSH workbench UI, screenshot paste, sidebar diff/conflict viewer
+├── src/index.ts          # DSH host plugin entry, HTTP API routes, subagent adapter
+├── src/client/           # DSH workbench UI, screenshot paste, sidebar diff/conflict viewer
 ├── cordis.patch.yml      # Cordis plugin patch manifest
-├── lib/
-│   ├── xlsx.js           # Excel (.xlsx) / CSV parser, header alias matching & row image extraction
-│   ├── git.js            # Git worktree, cherry-pick, conflict extraction & remote guardrails
-│   ├── paths.js          # Plugin-owned path & symlink boundary validation
-│   ├── skills.js         # Target repository bug-fix skill loader
-│   ├── state.js          # Persistent queue state, image cleanup & status helpers
-│   └── fixer.js          # Fix orchestrator, prompt builder, AI conflict resolver & merge flow
+├── src/lib/              # Git, state, spreadsheet parsing, orchestration and safety modules
+├── dist/                 # Generated runtime code from npm run build or npm pack
 ├── locale/               # English & Chinese UI strings
 └── test/                 # Node native unit & flow tests
 ```
@@ -166,6 +166,7 @@ Run syntax checks and the full test suite:
 ```bash
 npm run check
 npm test
+npm run verify:package
 ```
 
 ---

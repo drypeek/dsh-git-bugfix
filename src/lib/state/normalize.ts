@@ -1,4 +1,5 @@
 import path from 'node:path'
+import type { DefectInput, DefectRecord, FixStatus, RepoRecord, RepoSnapshot } from '../types.js'
 
 export const STATE_VERSION = 1
 export const MAX_STATE_BYTES = 32 * 1024 * 1024
@@ -94,7 +95,7 @@ export function compareDefectOrder(
   return (left.row ?? 0) - (right.row ?? 0)
 }
 
-export function initialFix(defect: Record<string, any>): any {
+export function initialFix(defect: DefectInput): DefectRecord {
   return {
     ...defect,
     fix: {
@@ -130,7 +131,7 @@ export function initialFix(defect: Record<string, any>): any {
   }
 }
 
-export function normalizeBug(stored: Record<string, any>): any {
+export function normalizeBug(stored: Record<string, any>): DefectRecord {
   const base = initialFix({
     key: String(stored?.key ?? ''),
     row: Number(stored?.row) || 0,
@@ -155,7 +156,7 @@ export function normalizeBug(stored: Record<string, any>): any {
       change: String(fix.change ?? ''),
       detail: String(fix.detail ?? ''),
       verification: String(fix.verification ?? ''),
-      verificationVerdict: fix.verificationVerdict === 'pass' || fix.verificationVerdict === 'fail'
+      verificationVerdict: fix.verificationVerdict === 'pass' || fix.verificationVerdict === 'fail' || fix.verificationVerdict === 'unknown'
         ? fix.verificationVerdict
         : 'none',
       files: Array.isArray(fix.files)
@@ -234,18 +235,18 @@ export function normalizeOwnedBranches(stored: unknown, bugs: Array<{ fix: { bra
   return owned
 }
 
-export function snapshot(record: any): Record<string, any> {
-  const counts: Record<string, number> = {
+export function snapshot(record: RepoRecord): RepoSnapshot {
+  const counts: Record<FixStatus, number> = {
     idle: 0, preparing: 0, running: 0, question: 0, done: 0, applied: 0, merged: 0,
     resolved: 0, conflict: 0, pending: 0, failed: 0, stopped: 0, discarded: 0,
   }
   for (const bug of record.bugs) counts[bug.fix.status] = (counts[bug.fix.status] ?? 0) + 1
-  const appliedCount = record.bugs.filter((bug: any) => bug.fix.status === (record.integration?.status === 'merged' ? 'merged' : 'applied')).length
-  const branchNames = (record.branches ?? []).map((branch: any) => branch.name)
+  const appliedCount = record.bugs.filter(bug => bug.fix.status === (record.integration?.status === 'merged' ? 'merged' : 'applied')).length
+  const branchNames = (record.branches ?? []).map(branch => branch.name)
   const allBranchNames = Array.isArray(record.allBranchNames) ? record.allBranchNames : branchNames
   const readiness = settingsReadiness(record.settings, branchNames)
   const template = effectiveCommitTemplate(record.settings)
-  const sample = record.bugs.find((bug: any) => bug.fix.status === 'idle') ?? record.bugs[0]
+  const sample = record.bugs.find(bug => bug.fix.status === 'idle') ?? record.bugs[0]
   const commitPreview = sample === undefined
     ? renderCommitMessage(template, { key: 'bug-123', id: '123', title: '修改某某问题', url: '' }, '')
     : renderCommitMessage(template, sample, sample.fix.summary)
@@ -274,7 +275,7 @@ export function snapshot(record: any): Record<string, any> {
     commitPreview,
     defaultCommitTemplate: DEFAULT_COMMIT_TEMPLATE,
     branches: record.branches ?? [],
-    skills: record.skills.map((skill: any) => ({
+    skills: record.skills.map(skill => ({
       name: skill.name,
       description: skill.description,
       path: skill.path,

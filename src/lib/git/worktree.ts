@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { readFile, realpath } from 'node:fs/promises'
+import { lstat, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { resolvePluginPath } from '../paths.js'
 import { git } from './exec.js'
@@ -34,6 +34,10 @@ export type FileDiffResult =
   | { kind: 'text'; path: string; added: number; deleted: number; hunks: ParsedDiffHunk[] }
   | { kind: 'binary'; path: string }
   | { kind: 'missing'; path: string }
+
+// Diff previews are UI diagnostics. Keep them bounded even when a repository
+// contains a generated or otherwise unexpectedly large untracked file.
+const MAX_INSPECT_FILE_BYTES = 8 * 1024 * 1024
 
 export async function listWorktrees(root: string, signal?: AbortSignal): Promise<WorktreeEntry[]> {
   const result = await git({ cwd: root, args: ['worktree', 'list', '--porcelain'], signal, timeoutMs: 30000 })
@@ -178,9 +182,44 @@ export async function worktreeStatus(cwd: string, signal?: AbortSignal): Promise
   return { clean: entries.length === 0, entries }
 }
 
-async function countLines(file: string): Promise<number> {
+async function readSafeWorktreeFile(cwd: string, file: string): Promise<Buffer | null> {
+  const root = await realpath(cwd).catch(() => '')
+  const target = path.resolve(cwd, file)
+  if (root === '') return null
+  const relative = path.relative(path.resolve(cwd), target)
+  if (relative === '' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null
   try {
-    const text = await readFile(file, 'utf8')
+    const metadata = await lstat(target)
+    if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > MAX_INSPECT_FILE_BYTES) return null
+    const canonical = await realpath(target)
+    const canonicalRelative = path.relative(root, canonical)
+    if (canonicalRelative === '' || canonicalRelative.startsWith('..' + path.sep) || path.isAbsolute(canonicalRelative)) return null
+    const handle = await open(target, 'r')
+    try {
+      const opened = await handle.stat()
+      if (!opened.isFile() || opened.dev !== metadata.dev || opened.ino !== metadata.ino ||
+          opened.size > MAX_INSPECT_FILE_BYTES) return null
+      const bytes = Buffer.alloc(opened.size)
+      let offset = 0
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
+        if (!bytesRead) break
+        offset += bytesRead
+      }
+      return bytes.subarray(0, offset)
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+async function countLines(cwd: string, file: string): Promise<number> {
+  try {
+    const bytes = await readSafeWorktreeFile(cwd, file)
+    if (bytes === null || bytes.includes(0)) return 0
+    const text = bytes.toString('utf8')
     if (text === '') return 0
     return text.split(/\r?\n/).length - (text.endsWith('\n') ? 1 : 0)
   } catch {
@@ -212,7 +251,7 @@ export async function changedFiles(cwd: string, baseSha: string, signal?: AbortS
   for (const entry of status.entries) {
     if (files.has(entry.path)) continue
     if (!entry.status.includes('?') && !entry.status.includes('A')) continue
-    const lines = await countLines(path.join(cwd, entry.path))
+    const lines = await countLines(cwd, entry.path)
     files.set(entry.path, {
       path: entry.path,
       display: entry.path,
@@ -278,7 +317,8 @@ export async function fileDiff(cwd: string, baseSha: string, head: string, file:
       })
       if (untracked.code === 0 && untracked.stdout.split('\u0000').includes(file)) {
         try {
-          const bytes = await readFile(path.join(cwd, file))
+          const bytes = await readSafeWorktreeFile(cwd, file)
+          if (bytes === null) return { kind: 'missing', path: file }
           if (bytes.includes(0)) return { kind: 'binary', path: file }
           const text = bytes.toString('utf8')
           const rawLines = text === '' ? [] : text.split(/\r?\n/)

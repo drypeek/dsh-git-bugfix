@@ -4,7 +4,15 @@ import path from 'node:path'
 import { ensureLocalExclude, listLocalBranches, listWorktrees, resolveRepo, type RepoInfo } from '../git.js'
 import { resolvePluginPath } from '../paths.js'
 import { scanRepoSkills } from '../skills.js'
-import type { CordisContext, CordisLogger } from '../types.js'
+import type {
+  CordisContext,
+  CordisLogger,
+  DefectInput,
+  DefectRecord,
+  IntegrationState,
+  MergeState,
+  RepoRecord,
+} from '../types.js'
 import {
   clampParallel,
   compareDefectOrder,
@@ -35,8 +43,8 @@ async function resolveStateFile(root: string, suffix = 'state.json'): Promise<st
 }
 
 export class RepoStore {
-  readonly records = new Map<string, any>()
-  readonly loading = new Map<string, Promise<any>>()
+  readonly records = new Map<string, RepoRecord>()
+  readonly loading = new Map<string, Promise<RepoRecord>>()
   readonly ctx: CordisContext
   readonly logger?: CordisLogger
 
@@ -45,7 +53,7 @@ export class RepoStore {
     this.logger = logger
   }
 
-  async ensure(cwd: string, signal?: AbortSignal): Promise<{ record: any } | { error: string; cwd: string }> {
+  async ensure(cwd: string, signal?: AbortSignal): Promise<{ record: RepoRecord } | { error: string; cwd: string }> {
     const repo = await resolveRepo(cwd, signal)
     if (repo === null) return { error: 'not-git-repository', cwd: path.resolve(cwd) }
     const cached = this.records.get(repo.root)
@@ -72,7 +80,7 @@ export class RepoStore {
     }
   }
 
-  async load(repo: RepoInfo): Promise<any> {
+  async load(repo: RepoInfo): Promise<RepoRecord> {
     const statePath = await resolveStateFile(repo.root)
     let stored: any
     try {
@@ -121,7 +129,7 @@ export class RepoStore {
       const preferred = skills.find(skill => skill.score > 0) ?? skills[0]
       settings.skillPath = preferred?.path ?? ''
     }
-    const storedMerge = stored?.merge !== null && typeof stored?.merge === 'object'
+    const storedMerge: MergeState | null = stored?.merge !== null && typeof stored?.merge === 'object'
       && typeof stored.merge?.key === 'string'
       && typeof stored.merge?.dir === 'string'
       ? {
@@ -132,11 +140,15 @@ export class RepoStore {
           branch: typeof stored.merge.branch === 'string' ? stored.merge.branch : '',
           mode: stored.merge.mode === 'auto' ? 'auto' : 'manual',
           temp: stored.merge.temp === true,
+          indexGuard: typeof stored.merge.indexGuard === 'string' ? stored.merge.indexGuard : undefined,
+          originalConflicts: Array.isArray(stored.merge.originalConflicts)
+            ? stored.merge.originalConflicts.filter((file: unknown) => typeof file === 'string')
+            : undefined,
           message: typeof stored.merge.message === 'string' ? stored.merge.message : '',
           startedAt: Number(stored.merge.startedAt) || 0,
         }
       : null
-    const storedIntegration = stored?.integration !== null && typeof stored?.integration === 'object'
+    const storedIntegration: IntegrationState | null = stored?.integration !== null && typeof stored?.integration === 'object'
       && typeof stored.integration?.branch === 'string'
       && typeof stored.integration?.baseBranch === 'string'
       ? {
@@ -159,7 +171,7 @@ export class RepoStore {
           baseSha: String(stored.repoBrief.baseSha ?? ''),
         }
       : null
-    const record: any = {
+    const record: RepoRecord = {
       version: STATE_VERSION,
       root: repo.root,
       gitDir: repo.gitDir,
@@ -170,6 +182,7 @@ export class RepoStore {
       settings,
       skills,
       branches: [],
+      allBranchNames: [],
       bugs,
       ownedBranches,
       model: null,
@@ -191,10 +204,10 @@ export class RepoStore {
         active: new Map(),
         waiters: new Map(),
         queue: [],
-        abort: null,
         batchPromise: null,
         applyChain: Promise.resolve(),
         briefPromise: null,
+        mergeAi: null,
       },
       saveChain: Promise.resolve(),
       updatedAt: Date.now(),
@@ -203,7 +216,7 @@ export class RepoStore {
     return record
   }
 
-  async save(record: any): Promise<void> {
+  async save(record: RepoRecord): Promise<void> {
     record.updatedAt = Date.now()
     const saving = record.saveChain.then(async () => {
       const target = await resolveStateFile(record.root)
@@ -243,18 +256,18 @@ export class RepoStore {
   }
 
   importDefects(
-    record: any,
-    defects: Array<Record<string, any>>,
+    record: RepoRecord,
+    defects: DefectInput[],
     mode: 'replace' | 'append' = 'replace',
   ): { imported: number; added: number; updated: number; removed: number } {
-    const previous = new Map<string, any>(record.bugs.map((bug: any) => [bug.key, bug]))
+    const previous = new Map<string, DefectRecord>(record.bugs.map(bug => [bug.key, bug]))
     const sorted = [...defects].sort(compareDefectOrder)
-    const incoming: any[] = []
+    const incoming: DefectRecord[] = []
     const seenKeys = new Set<string>()
     let added = 0
     let updated = 0
     for (const defect of sorted) {
-      let key = defect.key as string
+      let key = defect.key
       if (seenKeys.has(key)) key = `${key}-r${defect.row}`
       seenKeys.add(key)
       const normalized = key === defect.key ? defect : { ...defect, key }
@@ -269,7 +282,7 @@ export class RepoStore {
     }
     if (mode === 'append') {
       const incomingByKey = new Map(incoming.map(bug => [bug.key, bug]))
-      const merged = record.bugs.map((bug: any) => incomingByKey.get(bug.key) ?? bug)
+      const merged = record.bugs.map(bug => incomingByKey.get(bug.key) ?? bug)
       for (const bug of incoming) {
         if (!previous.has(bug.key)) merged.push(bug)
       }
@@ -277,16 +290,16 @@ export class RepoStore {
       return { imported: defects.length, added, updated, removed: 0 }
     }
     const keptKeys = new Set(incoming.map(bug => bug.key))
-    const removedBugs = record.bugs.filter((bug: any) => !keptKeys.has(bug.key))
+    const removedBugs = record.bugs.filter(bug => !keptKeys.has(bug.key))
     record.bugs = incoming
     return { imported: defects.length, added, updated, removed: removedBugs.length }
   }
 
   appendTextDefect(
-    record: any,
+    record: RepoRecord,
     { title = '', content = '' }: { title?: string; content?: string },
     mode: 'append' | 'replace' = 'append',
-  ): any {
+  ): DefectRecord {
     const cleanTitle = String(title ?? '').trim()
     const cleanContent = String(content ?? '').trim()
     const firstLine = cleanContent.split(/\r?\n/).map(line => line.trim()).find(line => line !== '') ?? ''
@@ -333,12 +346,12 @@ export class RepoStore {
     return bug
   }
 
-  async refreshBranches(record: any, signal?: AbortSignal): Promise<void> {
+  async refreshBranches(record: RepoRecord, signal?: AbortSignal): Promise<void> {
     const [local, worktrees] = await Promise.all([
       listLocalBranches(record.root, signal),
       listWorktrees(record.root, signal),
     ])
-    const checkedOut = new Map<string, string>()
+    const checkedOut = new Map<string, '' | 'current' | 'elsewhere'>()
     for (const worktree of worktrees) {
       if (worktree.branch === '') continue
       checkedOut.set(worktree.branch, path.resolve(worktree.path) === path.resolve(record.root) ? 'current' : 'elsewhere')
@@ -355,7 +368,7 @@ export class RepoStore {
       }))
   }
 
-  async refresh(record: any, signal?: AbortSignal): Promise<void> {
+  async refresh(record: RepoRecord, signal?: AbortSignal): Promise<void> {
     const repo = await resolveRepo(record.root, signal)
     if (repo !== null) {
       record.branch = repo.branch

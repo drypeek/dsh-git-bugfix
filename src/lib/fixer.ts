@@ -1,8 +1,9 @@
+import { repositoryBusy, withOperation } from './fixer/operations.js'
 import { FixerError } from './errors.js'
 import { branchHead } from './git.js'
 import { buildFixPrompt } from './prompts.js'
 import { type RepoStore, settingsReadiness, snapshot } from './state.js'
-import type { CordisContext, CordisLogger, RequestFacts } from './types.js'
+import type { CordisContext, CordisLogger, RequestFacts, RepoRecord, DefectRecord, RepoSnapshot, ActiveRunEntry, MergeState, IntegrationState } from './types.js'
 import { verificationVerdict } from './verification.js'
 import { cleanupBugAttachments, readAttachmentFile, saveBugImages } from './fixer/attachments.js'
 import {
@@ -62,6 +63,12 @@ import { ensureRepoBrief, interpretResult, looksLikePermissionIssue, modelInfo }
 
 export { buildFixPrompt, FixerError, interpretResult, looksLikePermissionIssue, verificationVerdict }
 
+function assertCanStart(record: { merge: { kind: string } | null }): void {
+  if (record.merge?.kind === 'integration-merge') {
+    throw new FixerError('merge-pending', '请先完成或中止基线合并，再启动新的修复')
+  }
+}
+
 export class Fixer implements FixerHost {
   readonly ctx: CordisContext
   readonly store: RepoStore
@@ -82,7 +89,7 @@ export class Fixer implements FixerHost {
     }
   }
 
-  ensureRepoBrief(record: any, options: {
+  ensureRepoBrief(record: RepoRecord, options: {
     sessionId: string
     cwd: string
     baseBranch?: string
@@ -93,24 +100,26 @@ export class Fixer implements FixerHost {
     return ensureRepoBrief(this, record, options)
   }
 
-  async rebuildBrief(request: RequestFacts): Promise<any> {
+  async rebuildBrief(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    if (record.batch.running || hasActiveFixes(record)) {
-      throw new FixerError('fix-running', '还有缺陷正在修复中，请等待完成或停止后再刷新项目简报')
-    }
-    record.repoBrief = null
-    await this.store.save(record)
-    await this.ensureRepoBrief(record, {
-      sessionId: request.sessionId,
-      cwd: record.root,
-      baseBranch: record.settings.baseBranch,
-      baseSha: record.head,
-      force: true,
+    return withOperation(record, null, async () => {
+      if (record.batch.running || hasActiveFixes(record)) {
+        throw new FixerError('fix-running', '还有缺陷正在修复中，请等待完成或停止后再刷新项目简报')
+      }
+      record.repoBrief = null
+      await this.store.save(record)
+      await this.ensureRepoBrief(record, {
+        sessionId: request.sessionId,
+        cwd: record.root,
+        baseBranch: record.settings.baseBranch,
+        baseSha: record.head,
+        force: true,
+      })
+      return snapshot(record)
     })
-    return snapshot(record)
   }
 
-  async recordFor(request: RequestFacts): Promise<any> {
+  async recordFor(request: RequestFacts): Promise<RepoRecord> {
     if (typeof request.sessionId !== 'string' || request.sessionId === '') throw new FixerError('missing-session', '缺少会话标识')
     if (typeof request.cwd !== 'string' || request.cwd === '') throw new FixerError('missing-cwd', '当前会话还没有工作目录')
     const resolved = await this.store.ensure(request.cwd)
@@ -120,7 +129,7 @@ export class Fixer implements FixerHost {
     return resolved.record
   }
 
-  async getState(request: RequestFacts): Promise<any> {
+  async getState(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
     await this.store.refreshBranches(record)
     await this.reconcileMerge(record)
@@ -128,17 +137,18 @@ export class Fixer implements FixerHost {
     return snapshot(record)
   }
 
-  reconcileMerge(record: any): Promise<void> {
-    return reconcileMerge(this, record)
+  reconcileMerge(record: RepoRecord): Promise<void> {
+    if (!record.merge || repositoryBusy(record)) return Promise.resolve()
+    return withOperation(record, null, () => reconcileMerge(this, record))
   }
 
   modelInfo(sessionId: string): Promise<{ provider: string; model: string; reasoningEffort: string | null; live: boolean } | null> {
     return modelInfo(this.ctx, sessionId)
   }
 
-  async requireReady(record: any): Promise<{ sha: string; short: string }> {
+  async requireReady(record: RepoRecord): Promise<{ sha: string; short: string }> {
     await this.store.refreshBranches(record)
-    const names = record.branches.map((branch: any) => branch.name)
+    const names = record.branches.map(branch => branch.name)
     const readiness = settingsReadiness(record.settings, names)
     if (!readiness.complete) {
       const labels = readiness.missing.map(item => SETTING_LABELS[item] ?? item).join('、')
@@ -149,40 +159,43 @@ export class Fixer implements FixerHost {
     return head
   }
 
-  ensureIntegration(record: any, signal?: AbortSignal): Promise<any> {
+  ensureIntegration(record: RepoRecord, signal?: AbortSignal): Promise<IntegrationState> {
     return ensureIntegration(this.runnerCtx, record, signal)
   }
 
-  dropIntegration(record: any): Promise<void> {
+  dropIntegration(record: RepoRecord): Promise<void> {
     return dropIntegration(this, record)
   }
 
-  recordCleanupWarning(record: any, item: { path?: string; branch?: string; reason?: string }): void {
+  recordCleanupWarning(record: RepoRecord, item: { path?: string; branch?: string; reason?: string }): void {
     recordCleanupWarning(record, item)
   }
 
-  clearCleanupWarning(record: any, item: { path?: string; branch?: string }): void {
+  clearCleanupWarning(record: RepoRecord, item: { path?: string; branch?: string }): void {
     clearCleanupWarning(record, item)
   }
 
-  safeRemoveWorktree(record: any, worktreePath: string, branch = ''): Promise<boolean> {
+  safeRemoveWorktree(record: RepoRecord, worktreePath: string, branch = ''): Promise<boolean> {
     return safeRemoveWorktree(record, worktreePath, branch)
   }
 
-  safeDeleteBranch(record: any, branch: string, worktreePath = ''): Promise<boolean> {
+  safeDeleteBranch(record: RepoRecord, branch: string, worktreePath = ''): Promise<boolean> {
     return safeDeleteBranch(record, branch, worktreePath)
   }
 
-  resetBugToIdle(record: any, bug: any): Promise<void> {
+  resetBugToIdle(record: RepoRecord, bug: DefectRecord): Promise<void> {
     return resetBugToIdle(record, bug)
   }
 
-  async retryCleanup(request: RequestFacts): Promise<any> {
+  async retryCleanup(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    await runRetryCleanup(record)
-    await this.store.refreshBranches(record).catch(() => {})
-    await this.store.save(record)
-    return snapshot(record)
+    return withOperation(record, null, async () => {
+      if (record.batch.running || hasActiveFixes(record)) throw new FixerError('fix-running', '请先停止修复再重试清理')
+      await runRetryCleanup(record)
+      await this.store.refreshBranches(record).catch(() => {})
+      await this.store.save(record)
+      return snapshot(record)
+    })
   }
 
   async openCleanupPath(request: RequestFacts, targetPath: string): Promise<{ ok: true; opened: string }> {
@@ -190,39 +203,41 @@ export class Fixer implements FixerHost {
     return openCleanupDirectory(record.root, targetPath)
   }
 
-  async dismissCleanup(request: RequestFacts): Promise<any> {
+  async dismissCleanup(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    record.cleanupWarnings = []
-    await this.store.save(record)
-    return snapshot(record)
+    return withOperation(record, null, async () => {
+      record.cleanupWarnings = []
+      await this.store.save(record)
+      return snapshot(record)
+    })
   }
 
-  async importExcel(request: RequestFacts, bytes: Buffer | Uint8Array, mode: 'replace' | 'append' = 'replace', filename = ''): Promise<{ state: any; counts: any }> {
+  async importExcel(request: RequestFacts, bytes: Buffer | Uint8Array, mode: 'replace' | 'append' = 'replace', filename = ''): Promise<{ state: RepoSnapshot; counts: ReturnType<RepoStore['importDefects']> }> {
     const record = await this.recordFor(request)
-    return importExcelDefects(this, record, bytes, mode, filename)
+    return withOperation(record, null, () => importExcelDefects(this, record, bytes, mode, filename))
   }
 
-  async appendDescription(request: RequestFacts, key: string, text: unknown): Promise<any> {
+  async appendDescription(request: RequestFacts, key: string, text: unknown): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return appendDefectDescription(this, record, key, text)
+    return withOperation(record, key, () => appendDefectDescription(this, record, key, text))
   }
 
-  async importText(request: RequestFacts, input: { title?: unknown; content?: unknown; mode?: unknown; images?: unknown } = {}): Promise<{ state: any; bug: any }> {
+  async importText(request: RequestFacts, input: { title?: unknown; content?: unknown; mode?: unknown; images?: unknown } = {}): Promise<{ state: RepoSnapshot; bug: DefectRecord }> {
     const record = await this.recordFor(request)
-    return importTextDefect(this, record, input)
+    return withOperation(record, null, () => importTextDefect(this, record, input))
   }
 
-  saveBugImages(root: string, bug: any, rawImages: unknown): Promise<void> {
+  saveBugImages(root: string, bug: DefectRecord, rawImages: unknown): Promise<void> {
     return saveBugImages(root, bug, rawImages)
   }
 
-  cleanupBugAttachments(root: string, bug: any, record?: any): Promise<void> {
+  cleanupBugAttachments(root: string, bug: DefectRecord, record?: RepoRecord): Promise<void> {
     return cleanupBugAttachments(root, bug, record)
   }
 
-  async editDefect(request: RequestFacts, input: { key?: unknown; title?: unknown; analysis?: unknown; addImages?: unknown; removeImages?: unknown } = {}): Promise<any> {
+  async editDefect(request: RequestFacts, input: { key?: unknown; title?: unknown; analysis?: unknown; addImages?: unknown; removeImages?: unknown } = {}): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return editDefectRecord(this, record, input)
+    return withOperation(record, typeof input.key === 'string' ? input.key : null, () => editDefectRecord(this, record, input))
   }
 
   async readAttachment(request: RequestFacts, relPath: string): Promise<{ bytes: Buffer; mime: string }> {
@@ -230,12 +245,12 @@ export class Fixer implements FixerHost {
     return readAttachmentFile(record.root, relPath)
   }
 
-  async updateSettings(request: RequestFacts, change: Record<string, unknown>): Promise<any> {
+  async updateSettings(request: RequestFacts, change: Record<string, unknown>): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return updateRepoSettings(this, record, change)
+    return withOperation(record, null, () => updateRepoSettings(this, record, change))
   }
 
-  async rescan(request: RequestFacts): Promise<any> {
+  async rescan(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
     await this.store.refresh(record)
     await this.reconcileMerge(record)
@@ -243,109 +258,134 @@ export class Fixer implements FixerHost {
     return snapshot(record)
   }
 
-  async startSingle(request: RequestFacts, key: string, options: { verify?: unknown; retry?: unknown } = {}): Promise<any> {
+  async startSingle(request: RequestFacts, key: string, options: { verify?: unknown; retry?: unknown } = {}): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return startSingleFix(this.runnerCtx, record, request.sessionId, key, options)
+    return withOperation(record, key, async () => {
+      assertCanStart(record)
+      return startSingleFix(this.runnerCtx, record, request.sessionId, key, options)
+    })
   }
 
-  async continueFix(request: RequestFacts, key: string, guidance: unknown, images: unknown = []): Promise<any> {
+  async continueFix(request: RequestFacts, key: string, guidance: unknown, images: unknown = []): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return continueDefectFix(this.runnerCtx, record, request.sessionId, key, guidance, images)
+    return withOperation(record, key, async () => {
+      assertCanStart(record)
+      return continueDefectFix(this.runnerCtx, record, request.sessionId, key, guidance, images)
+    })
   }
 
-  async retry(request: RequestFacts, key: string): Promise<any> {
+  async retry(request: RequestFacts, key: string): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return retryDefectFix(this.runnerCtx, record, request.sessionId, key)
+    return withOperation(record, key, async () => {
+      assertCanStart(record)
+      return retryDefectFix(this.runnerCtx, record, request.sessionId, key)
+    })
   }
 
-  resetAttempt(record: any, bug: any): Promise<void> {
+  resetAttempt(record: RepoRecord, bug: DefectRecord): Promise<void> {
     return resetAttempt(record, bug)
   }
 
-  executeFixLoop(record: any, bug: any, sessionId: string, entry: any, initialOptions: RunFixOptions): Promise<void> {
+  executeFixLoop(record: RepoRecord, bug: DefectRecord, sessionId: string, entry: ActiveRunEntry, initialOptions: RunFixOptions): Promise<void> {
     return executeFixLoop(this.runnerCtx, record, bug, sessionId, entry, initialOptions)
   }
 
-  runSingle(record: any, bug: any, sessionId: string, options: RunFixOptions, reservedEntry?: any): Promise<void> {
+  runSingle(record: RepoRecord, bug: DefectRecord, sessionId: string, options: RunFixOptions, reservedEntry?: ActiveRunEntry): Promise<void> {
     return runSingle(this.runnerCtx, record, bug, sessionId, options, reservedEntry)
   }
 
-  runFix(record: any, bug: any, sessionId: string, entry: any, signal: AbortSignal, options: RunFixOptions): Promise<void> {
+  runFix(record: RepoRecord, bug: DefectRecord, sessionId: string, entry: ActiveRunEntry, signal: AbortSignal, options: RunFixOptions): Promise<void> {
     return runFix(this.runnerCtx, record, bug, sessionId, entry, signal, options)
   }
 
-  applyToBugfixBranch(record: any, bug: any, mode: 'auto' | 'manual'): Promise<{ status: string; merge: any }> {
+  applyToBugfixBranch(record: RepoRecord, bug: DefectRecord, mode: 'auto' | 'manual'): Promise<{ status: string; merge: MergeState | null }> {
     return applyToBugfixBranch(this.runnerCtx, record, bug, mode)
   }
 
-  async startBatch(request: RequestFacts, options: { keys?: unknown; parallel?: unknown; verify?: unknown } = {}): Promise<any> {
+  async startBatch(request: RequestFacts, options: { keys?: unknown; parallel?: unknown; verify?: unknown } = {}): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return startBatchFixes(this.runnerCtx, record, request.sessionId, options)
+    return withOperation(record, null, async () => {
+      assertCanStart(record)
+      return startBatchFixes(this.runnerCtx, record, request.sessionId, options)
+    })
   }
 
-  runBatch(record: any, keys: string[], sessionId: string): Promise<void> {
+  runBatch(record: RepoRecord, keys: string[], sessionId: string): Promise<void> {
     return runBatchQueue(this.runnerCtx, record, keys, sessionId)
   }
 
-  async stop(request: RequestFacts, key = ''): Promise<any> {
+  async stop(request: RequestFacts, key = ''): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
     return stopFixes(record, key)
   }
 
-  async merge(request: RequestFacts, key: string): Promise<{ state: any; merge: any }> {
+  async merge(request: RequestFacts, key: string): Promise<{ state: RepoSnapshot; merge: MergeState | null }> {
     const record = await this.recordFor(request)
-    const bug = record.bugs.find((candidate: any) => candidate.key === key)
-    if (bug === undefined) throw new FixerError('unknown-bug', '没有找到这个缺陷')
-    if (record.runtime.active.has(key) || (record.runtime.waiters instanceof Map && record.runtime.waiters.has(key))) {
-      throw new FixerError('already-running', '这个缺陷正在修复中，不能合入')
-    }
-    if (record.merge !== null) throw new FixerError('merge-pending', '已有冲突正在处理，请先继续解决或中止当前合并')
-    if (bug.fix.status === 'applied' || bug.fix.status === 'merged') throw new FixerError('already-applied', '这个缺陷的修复已经合入')
-    if (bug.fix.commitSha === '') throw new FixerError('no-fix-commit', '这个缺陷还没有可合入的修复提交（修复未完成）')
-    await this.requireReady(record)
-    const outcome = await this.applyToBugfixBranch(record, bug, 'manual')
-    return { state: snapshot(record), merge: outcome.merge }
+    return withOperation(record, null, async () => {
+      const bug = record.bugs.find(candidate => candidate.key === key)
+      if (bug === undefined) throw new FixerError('unknown-bug', '没有找到这个缺陷')
+      if (record.runtime.active.has(key) || (record.runtime.waiters instanceof Map && record.runtime.waiters.has(key))) {
+        throw new FixerError('already-running', '这个缺陷正在修复中，不能合入')
+      }
+      if (record.merge !== null) throw new FixerError('merge-pending', '已有冲突正在处理，请先继续解决或中止当前合并')
+      if (bug.fix.status === 'applied' || bug.fix.status === 'merged') throw new FixerError('already-applied', '这个缺陷的修复已经合入')
+      if (bug.fix.commitSha === '') throw new FixerError('no-fix-commit', '这个缺陷还没有可合入的修复提交（修复未完成）')
+      await this.requireReady(record)
+      const outcome = await this.applyToBugfixBranch(record, bug, 'manual')
+      return { state: snapshot(record), merge: outcome.merge }
+    })
   }
 
-  async integrate(request: RequestFacts): Promise<{ state: any; merge: any }> {
+  async integrate(request: RequestFacts, options: { confirmCleanup?: boolean } = {}): Promise<{ state: RepoSnapshot; merge: MergeState | null }> {
     const record = await this.recordFor(request)
-    return integrateBranch(this.runnerCtx, record)
+    return withOperation(record, null, async () => {
+      if (!record.merge && record.integration?.status === 'active' && !hasActiveFixes(record) && !record.batch.running) {
+        const discarded = record.bugs.filter(bug =>
+          !['idle', 'merged', 'resolved', 'applied'].includes(bug.fix.status))
+        if (discarded.length && options.confirmCleanup !== true) {
+          throw new FixerError('cleanup-confirmation-required', '合并将清理 ' + discarded.length + ' 条未合入的修复，请确认后重试')
+        }
+      }
+      return integrateBranch(this.runnerCtx, record)
+    })
   }
 
-  async continueMerge(request: RequestFacts, internalAiOperation?: unknown): Promise<any> {
+  async continueMerge(request: RequestFacts, internalAiOperation?: unknown): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return continueMergeRecord(this.runnerCtx, record, internalAiOperation)
+    return withOperation(record, null, () => continueMergeRecord(this.runnerCtx, record, internalAiOperation))
   }
 
-  async abortMerge(request: RequestFacts): Promise<any> {
+  async abortMerge(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return abortMergeRecord(this.runnerCtx, record)
+    return withOperation(record, null, () => abortMergeRecord(this.runnerCtx, record))
   }
 
-  drainPendingApplies(record: any): Promise<void> {
+  drainPendingApplies(record: RepoRecord): Promise<void> {
     return drainPendingApplies(this.runnerCtx, record)
   }
 
-  async applyPending(request: RequestFacts): Promise<{ state: any; merge: any }> {
+  async applyPending(request: RequestFacts): Promise<{ state: RepoSnapshot; merge: MergeState | null }> {
     const record = await this.recordFor(request)
-    if (record.batch.running || hasActiveFixes(record)) {
-      throw new FixerError('fix-running', '还有缺陷正在修复中，请等待完成或停止后再合入')
-    }
-    if (record.merge !== null) {
-      throw new FixerError('merge-pending', '已有冲突正在处理，请先解决或中止当前合并')
-    }
-    await this.requireReady(record)
-    const candidates = record.bugs.filter(
-      (bug: any) => (bug.fix.status === 'done' || bug.fix.status === 'pending') && bug.fix.commitSha !== '',
-    )
-    if (candidates.length === 0) {
-      throw new FixerError('no-fix-commit', '没有待合入的已完成修复')
-    }
-    for (const bug of candidates) {
-      if (record.merge !== null) break
-      await this.applyToBugfixBranch(record, bug, 'manual')
-    }
-    return { state: snapshot(record), merge: record.merge }
+    return withOperation(record, null, async () => {
+      if (record.batch.running || hasActiveFixes(record)) {
+        throw new FixerError('fix-running', '还有缺陷正在修复中，请等待完成或停止后再合入')
+      }
+      if (record.merge !== null) {
+        throw new FixerError('merge-pending', '已有冲突正在处理，请先解决或中止当前合并')
+      }
+      await this.requireReady(record)
+      const candidates = record.bugs.filter(
+        bug => (bug.fix.status === 'done' || bug.fix.status === 'pending') && bug.fix.commitSha !== '',
+      )
+      if (candidates.length === 0) {
+        throw new FixerError('no-fix-commit', '没有待合入的已完成修复')
+      }
+      for (const bug of candidates) {
+        if (record.merge !== null) break
+        await this.applyToBugfixBranch(record, bug, 'manual')
+      }
+      return { state: snapshot(record), merge: record.merge }
+    })
   }
 
   async conflictFile(request: RequestFacts, file: string): Promise<any> {
@@ -353,56 +393,58 @@ export class Fixer implements FixerHost {
     return readConflictFile(record, file)
   }
 
-  async resolveMergeWithAi(request: RequestFacts, guidance = ''): Promise<{ state: any; resolved: boolean; message: string }> {
+  async resolveMergeWithAi(request: RequestFacts, guidance = ''): Promise<{ state: RepoSnapshot; resolved: boolean; message: string }> {
     const record = await this.recordFor(request)
-    return runResolveMergeWithAi(this.runnerCtx, record, request, guidance)
+    return withOperation(record, null, () => runResolveMergeWithAi(this.runnerCtx, record, request, guidance))
   }
 
-  async cancelMergeAi(request: RequestFacts): Promise<any> {
+  async cancelMergeAi(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
     return cancelMergeAiOperation(this, record)
   }
 
-  cleanupDefectArtifacts(record: any, bug: any): Promise<void> {
+  cleanupDefectArtifacts(record: RepoRecord, bug: DefectRecord): Promise<void> {
     return cleanupDefectArtifacts(record, bug)
   }
 
-  async discard(request: RequestFacts, key: string): Promise<any> {
+  async discard(request: RequestFacts, key: string): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return discardDefect(this, record, key)
+    return withOperation(record, key, () => discardDefect(this, record, key))
   }
 
-  async markFixed(request: RequestFacts, key: string): Promise<any> {
+  async markFixed(request: RequestFacts, key: string): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return markDefectFixed(this, record, key)
+    return withOperation(record, key, () => markDefectFixed(this, record, key))
   }
 
-  async deleteDefect(request: RequestFacts, key: string): Promise<any> {
+  async deleteDefect(request: RequestFacts, key: string): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return deleteDefectRecord(this, record, key)
+    return withOperation(record, key, () => deleteDefectRecord(this, record, key))
   }
 
-  withdrawAppliedBug(record: any, bug: any, allowedEntry?: unknown, options: { preserveBranch?: boolean } = {}): Promise<void> {
+  withdrawAppliedBug(record: RepoRecord, bug: DefectRecord, allowedEntry?: unknown, options: { preserveBranch?: boolean } = {}): Promise<void> {
     return withdrawAppliedBug(this.runnerCtx, record, bug, allowedEntry, options)
   }
 
-  async withdraw(request: RequestFacts, key: string): Promise<any> {
+  async withdraw(request: RequestFacts, key: string): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    const bug = record.bugs.find((candidate: any) => candidate.key === key)
-    if (bug === undefined) throw new FixerError('unknown-bug', '没有找到这个缺陷')
-    await this.withdrawAppliedBug(record, bug)
-    await this.store.save(record)
-    return snapshot(record)
+    return withOperation(record, null, async () => {
+      const bug = record.bugs.find(candidate => candidate.key === key)
+      if (bug === undefined) throw new FixerError('unknown-bug', '没有找到这个缺陷')
+      await this.withdrawAppliedBug(record, bug)
+      await this.store.save(record)
+      return snapshot(record)
+    })
   }
 
-  async resetIntegration(request: RequestFacts): Promise<any> {
+  async resetIntegration(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return resetIntegrationRecord(this.runnerCtx, record)
+    return withOperation(record, null, () => resetIntegrationRecord(this.runnerCtx, record))
   }
 
-  async clear(request: RequestFacts): Promise<any> {
+  async clear(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
-    return clearDefects(this, record)
+    return withOperation(record, null, () => clearDefects(this, record))
   }
 
   async activity(request: RequestFacts, key: string): Promise<any> {

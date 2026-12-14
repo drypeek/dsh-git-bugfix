@@ -1418,7 +1418,11 @@ test('integrate deletes all single branches including paused ones and resets unm
     const pausedWt = record.bugs[1].fix.worktree
     assert.ok(pausedBranch !== '' && existsSync(pausedWt))
 
-    const { state } = await fixer.integrate({ sessionId: 'sess-root', cwd: repo.path })
+    await assert.rejects(
+      fixer.integrate({ sessionId: 'sess-root', cwd: repo.path }),
+      error => error.code === 'cleanup-confirmation-required',
+    )
+    const { state } = await fixer.integrate({ sessionId: 'sess-root', cwd: repo.path }, { confirmCleanup: true })
     assert.equal(state.bugs[0].fix.status, 'merged')
     assert.equal(state.bugs[1].fix.status, 'idle')
     assert.equal(state.bugs[1].fix.branch, '')
@@ -1868,6 +1872,44 @@ test('stopping feedback preparation preserves the completed worktree', async () 
     assert.equal(existsSync(originalWorktree), true)
   } finally {
     release?.()
+    await repo.remove()
+  }
+})
+
+test('continuing an applied fix refuses an externally advanced source branch', async () => {
+  const repo = await makeRepo('followup-external-branch-change')
+  let externalWorktree = ''
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo }, { autoApply: true, baseBranch: 'main' })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const request = { sessionId: 'sess-root', cwd: repo.path }
+    const bug = record.bugs[0]
+    await fixer.startSingle(request, bug.key)
+    await waitFor(() => bug.fix.status === 'applied' && record.runtime.active.size === 0)
+
+    const branch = bug.fix.branch
+    const expectedSha = bug.fix.commitSha
+    const integrationHeadBefore = (await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim()
+    externalWorktree = join(repo.path, '..', `external-followup-${Date.now()}`)
+    const added = await run(repo.path, ['worktree', 'add', '--detach', externalWorktree, expectedSha])
+    assert.equal(added.code, 0, added.stderr)
+    await writeFile(join(externalWorktree, 'user-note.txt'), 'user-owned follow-up change\n', 'utf8')
+    const userHead = await commitAll(externalWorktree, 'user follow-up commit')
+    const moved = await run(repo.path, ['update-ref', `refs/heads/${branch}`, userHead, expectedSha])
+    assert.equal(moved.code, 0, moved.stderr)
+
+    await assert.rejects(
+      fixer.continueFix(request, bug.key, '继续修复但不要覆盖用户提交'),
+      error => error.code === 'follow-up-branch-changed',
+    )
+    assert.equal(bug.fix.status, 'applied')
+    assert.equal((await run(repo.path, ['rev-parse', branch])).stdout.trim(), userHead)
+    assert.equal((await run(record.integration.worktree, ['rev-parse', 'HEAD'])).stdout.trim(), integrationHeadBefore)
+    assert.equal(existsSync(join(record.integration.worktree, 'user-note.txt')), false)
+    assert.equal(record.runtime.waiters?.size ?? 0, 0)
+  } finally {
+    if (externalWorktree !== '') await run(repo.path, ['worktree', 'remove', '--force', externalWorktree]).catch(() => {})
     await repo.remove()
   }
 })

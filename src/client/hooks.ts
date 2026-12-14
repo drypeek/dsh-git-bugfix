@@ -17,6 +17,26 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
   const [actionError, setActionError] = useState('')
   const alive = useRef(true)
   const requestRef = useRef<AbortController | undefined>(undefined)
+  const failureCount = useRef(0)
+  const scopeRef = useRef('')
+  const scopeGenerationRef = useRef(0)
+  const scopeKey = `${sessionId ?? ''}\u0000${cwd ?? ''}`
+
+  const isCurrentScope = useCallback((scope: string, generation: number) => (
+    alive.current && scopeRef.current === scope && scopeGenerationRef.current === generation
+  ), [])
+
+  useEffect(() => {
+    failureCount.current = 0
+    scopeRef.current = scopeKey
+    scopeGenerationRef.current += 1
+    requestRef.current?.abort()
+    requestRef.current = undefined
+    setSnap({ status: 'loading', data: null, error: '' })
+    setBusy(false)
+    setActionError('')
+    setNotice('')
+  }, [scopeKey])
 
   useEffect(() => {
     alive.current = true
@@ -28,6 +48,8 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
 
   const load = useCallback(async () => {
     if (typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') return
+    const requestScope = `${sessionId}\u0000${cwd}`
+    const requestGeneration = scopeGenerationRef.current
     if (requestRef.current !== undefined) requestRef.current.abort()
     const controller = new AbortController()
     requestRef.current = controller
@@ -37,20 +59,24 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
       if (!response.ok || data.ok !== true) {
         throw new Error(typeof data.error === 'string' && data.error !== '' ? data.error : `HTTP ${response.status}`)
       }
-      if (!alive.current || controller.signal.aborted) return
+      if (controller.signal.aborted || !isCurrentScope(requestScope, requestGeneration)) return
+      failureCount.current = 0
       setSnap({ status: 'ready', data: data.state, error: '' })
       setVersion(value => value + 1)
     } catch (error) {
-      if (controller.signal.aborted || !alive.current) return
+      if (controller.signal.aborted || !isCurrentScope(requestScope, requestGeneration)) return
       const message = error instanceof Error ? error.message : String(error)
+      failureCount.current = Math.min(failureCount.current + 1, 4)
       setSnap(previous => previous.data !== null
         ? { ...previous, error: message }
         : { status: 'error', data: null, error: message })
+      // Advance the polling cycle even after a transient failure. The active
+      // effect then schedules another bounded retry instead of getting stuck.
+      setVersion(value => value + 1)
     }
-  }, [sessionId, cwd])
+  }, [sessionId, cwd, isCurrentScope])
 
   useEffect(() => {
-    setSnap({ status: 'loading', data: null, error: '' })
     void load()
   }, [load])
 
@@ -62,7 +88,7 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
   )
   useEffect(() => {
     if (!active) return undefined
-    const timer = setTimeout(() => { void load() }, 1200)
+    const timer = setTimeout(() => { void load() }, 1200 * 2 ** failureCount.current)
     return () => clearTimeout(timer)
   }, [active, version, load])
 
@@ -72,37 +98,45 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
     return () => clearTimeout(timer)
   }, [notice, version])
 
-  const applyState = useCallback((payload: any) => {
-    if (payload !== null && typeof payload === 'object' && payload.state !== undefined) {
+  const applyState = useCallback((payload: any, requestScope: string, requestGeneration: number) => {
+    if (isCurrentScope(requestScope, requestGeneration) && payload !== null && typeof payload === 'object' && payload.state !== undefined) {
+      requestRef.current?.abort()
+      failureCount.current = 0
       setSnap({ status: 'ready', data: payload.state, error: '' })
       setVersion(value => value + 1)
     }
     return payload
-  }, [])
+  }, [isCurrentScope])
 
   const call = useCallback(async (routePath: string, payload?: Record<string, unknown>, successText?: string) => {
     if (typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') return undefined
+    const requestScope = `${sessionId}\u0000${cwd}`
+    const requestGeneration = scopeGenerationRef.current
     setBusy(true)
     setActionError('')
     try {
       const response = await postJson(sessionId, cwd, routePath, payload ?? {})
-      applyState(response)
+      if (!isCurrentScope(requestScope, requestGeneration)) return undefined
+      applyState(response, requestScope, requestGeneration)
       if (typeof successText === 'string' && successText !== '') setNotice(successText)
       return response
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error))
+      if (isCurrentScope(requestScope, requestGeneration)) setActionError(error instanceof Error ? error.message : String(error))
       return undefined
     } finally {
-      setBusy(false)
+      if (isCurrentScope(requestScope, requestGeneration)) setBusy(false)
     }
-  }, [sessionId, cwd, applyState])
+  }, [sessionId, cwd, applyState, isCurrentScope])
 
   const importFile = useCallback(async (file: File | null | undefined, mode = 'replace') => {
     if (typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '' || file === null || file === undefined) return
+    const requestScope = `${sessionId}\u0000${cwd}`
+    const requestGeneration = scopeGenerationRef.current
     setBusy(true)
     setActionError('')
     try {
       const buffer = await file.arrayBuffer()
+      if (!isCurrentScope(requestScope, requestGeneration)) return
       const response = await fetch(`${API.import}?${queryString({ sessionId, cwd, mode, name: file.name })}`, {
         method: 'POST',
         headers: { 'content-type': 'application/octet-stream' },
@@ -117,15 +151,16 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
       if (!response.ok || parsed === null || parsed.ok !== true) {
         throw new Error((parsed !== null && typeof parsed.error === 'string' ? parsed.error : '') || `导入失败（HTTP ${response.status}）`)
       }
-      applyState(parsed)
+      if (!isCurrentScope(requestScope, requestGeneration)) return
+      applyState(parsed, requestScope, requestGeneration)
       const counts = parsed.counts ?? { added: 0, updated: 0, removed: 0 }
       setNotice(`${text(t, 'notice.imported', { name: file.name })}：${text(t, 'notice.importedCounts', counts)}`)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error))
+      if (isCurrentScope(requestScope, requestGeneration)) setActionError(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false)
+      if (isCurrentScope(requestScope, requestGeneration)) setBusy(false)
     }
-  }, [sessionId, cwd, applyState, t])
+  }, [sessionId, cwd, applyState, isCurrentScope, t])
 
   return { snap, busy, notice, actionError, call, importFile, load, setActionError, setNotice }
 }

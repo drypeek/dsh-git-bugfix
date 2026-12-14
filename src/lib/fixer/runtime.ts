@@ -15,6 +15,21 @@ export const OUTPUT_SCHEMA = {
     detail: { type: 'string' },
     files: { type: 'array', items: { type: 'string' } },
     verification: { type: 'string' },
+    verificationChecks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          command: { type: 'string' },
+          exitCode: { type: 'integer' },
+          passed: { type: 'integer', minimum: 0 },
+          failed: { type: 'integer', minimum: 0 },
+          skipped: { type: 'integer', minimum: 0 },
+        },
+        required: ['command', 'exitCode'],
+        additionalProperties: false,
+      },
+    },
   },
   required: ['status', 'summary', 'detail'],
   additionalProperties: false,

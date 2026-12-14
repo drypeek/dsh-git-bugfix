@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -22,7 +23,47 @@ import {
   resolveRepo,
   worktreeStatus,
 } from '../dist/lib/git.js'
-import { commitAll, makeRepo, run } from './helpers.mjs'
+import { commitAll, makeRepo, run, workRoot } from './helpers.mjs'
+
+test('an empty repository keeps Git metadata out of the project tree', async () => {
+  await mkdir(workRoot, { recursive: true })
+  const empty = await mkdtemp(join(workRoot, 'empty-repo-'))
+  try {
+    const initialized = await git({ cwd: empty, args: ['init', '-q', '-b', 'main'] })
+    assert.equal(initialized.code, 0, initialized.stderr)
+    const info = await resolveRepo(empty)
+    assert.ok(info)
+    assert.equal(info.gitDir, join(empty, '.git'))
+    await ensureLocalExclude(info)
+    assert.equal(existsSync(join(empty, '.git', 'info', 'exclude')), true)
+    assert.equal(existsSync(join(empty, 'info', 'exclude')), false)
+  } finally {
+    await rm(empty, { recursive: true, force: true })
+  }
+})
+
+test('pendingOperation detects both Git rebase state layouts', async () => {
+  const repo = await makeRepo('rebase-state')
+  try {
+    await run(repo.path, ['switch', '-c', 'topic'])
+    await writeFile(join(repo.path, 'README.md'), '# topic\n', 'utf8')
+    await commitAll(repo.path, 'topic change')
+    await run(repo.path, ['switch', 'main'])
+    await writeFile(join(repo.path, 'README.md'), '# main\n', 'utf8')
+    await commitAll(repo.path, 'main change')
+    await run(repo.path, ['switch', 'topic'])
+    for (const backend of ['--merge', '--apply']) {
+      const rebasing = await run(repo.path, ['rebase', backend, 'main'])
+      assert.notEqual(rebasing.code, 0)
+      assert.equal(await pendingOperation(repo.path), 'rebase')
+      const aborted = await run(repo.path, ['rebase', '--abort'])
+      assert.equal(aborted.code, 0, aborted.stderr)
+      assert.equal(await pendingOperation(repo.path), '')
+    }
+  } finally {
+    await repo.remove()
+  }
+})
 
 test('creating an existing fix branch preserves its worktree changes', async () => {
   const repo = await makeRepo('existing-worktree')
@@ -276,5 +317,33 @@ test('fileDiff reads untracked files and changedFiles keeps non-ASCII paths unqu
     assert.ok(changed.some(entry => entry.path === chineseName && entry.display === chineseName), JSON.stringify(changed))
   } finally {
     await repo.remove()
+  }
+})
+
+test('untracked diff inspection rejects symlink escapes and oversized files', async t => {
+  const repo = await makeRepo('untracked-boundaries')
+  const outside = await mkdtemp(join(workRoot, 'outside-'))
+  try {
+    const info = await resolveRepo(repo.path)
+    await writeFile(join(outside, 'secret.txt'), 'outside secret\n', 'utf8')
+    try {
+      await symlink(join(outside, 'secret.txt'), join(repo.path, 'linked.txt'), 'file')
+    } catch (error) {
+      t.skip(`symlink unavailable: ${String(error)}`)
+      return
+    }
+    const linked = await fileDiff(repo.path, info.head, '', 'linked.txt')
+    assert.equal(linked.kind, 'missing')
+    const listed = await changedFiles(repo.path, info.head)
+    assert.equal(listed.find(entry => entry.path === 'linked.txt')?.added, 0)
+
+    await writeFile(join(repo.path, 'large.txt'), Buffer.alloc(8 * 1024 * 1024 + 1, 65))
+    const large = await fileDiff(repo.path, info.head, '', 'large.txt')
+    assert.equal(large.kind, 'missing')
+    const largeEntry = (await changedFiles(repo.path, info.head)).find(entry => entry.path === 'large.txt')
+    assert.equal(largeEntry?.added, 0)
+  } finally {
+    await repo.remove()
+    await rm(outside, { recursive: true, force: true })
   }
 })

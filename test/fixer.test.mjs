@@ -57,6 +57,8 @@ test('enabling verification switches the prompt instruction', () => {
     verify: true,
   })
   assert.match(prompt, /本次\*\*开启\*\*编译验证/)
+  assert.match(prompt, /退出码、通过\/失败\/跳过数量/)
+  assert.match(prompt, /仅跳过或数量为 0/)
   assert.match(prompt, /本次未启用仓库缺陷修复 skill/)
   assert.match(prompt, /develop/)
 })
@@ -96,6 +98,12 @@ test('verificationVerdict recognizes pass, fail, and missing reports', () => {
   assert.equal(verificationVerdict('未验证'), 'none')
   assert.equal(verificationVerdict(''), 'none')
   assert.equal(verificationVerdict('跑了 dotnet build'), 'unknown')
+  assert.equal(verificationVerdict('编译没有通过'), 'fail')
+  assert.equal(verificationVerdict('0 passed, 3 skipped'), 'unknown')
+  assert.equal(verificationVerdict('Tests passed: 0'), 'unknown')
+  assert.equal(verificationVerdict('passed: 0'), 'unknown')
+  assert.equal(verificationVerdict('0 个通过'), 'unknown')
+  assert.equal(verificationVerdict('0 passed, 2 failed'), 'fail')
 })
 
 test('interpretResult maps the structured report onto plugin statuses', () => {
@@ -135,6 +143,30 @@ test('interpretResult maps the structured report onto plugin statuses', () => {
   const aborted = interpretResult({ stopReason: 'aborted', output: [], diagnostic: 'cancelled by user' })
   assert.equal(aborted.status, 'failed')
   assert.match(aborted.detail, /aborted/)
+
+  const invalidStatus = interpretResult({
+    stopReason: 'completed',
+    output: [],
+    structured: { status: ['fixed'], summary: '异常类型', detail: '不应成功' },
+  })
+  assert.equal(invalidStatus.status, 'failed')
+  assert.match(invalidStatus.detail, /状态无效/)
+
+  const invalidPayload = interpretResult({
+    stopReason: 'completed',
+    output: [{ type: 'text', text: '```json\n{"status":"fixed","summary":"不应回退","detail":"不应成功"}\n```' }],
+    structured: ['fixed'],
+  })
+  assert.equal(invalidPayload.status, 'failed')
+  assert.match(invalidPayload.detail, /结果格式无效/)
+
+  const staleSuccess = interpretResult({
+    stopReason: 'aborted',
+    output: [],
+    structured: { status: 'fixed', summary: '过期结果', detail: '不应成功' },
+  })
+  assert.equal(staleSuccess.status, 'failed')
+  assert.match(staleSuccess.detail, /未正常结束/)
 })
 
 test('buildFixPrompt isolates untrusted defect data and escapes closing boundary tags', () => {
@@ -361,4 +393,16 @@ test('buildFixPrompt includes follow-up guidance in fresh worktree mode without 
   assert.match(prompt, /\+export const value = 42/)
   assert.match(prompt, /对照用户意见逐条自检/)
   assert.doesNotMatch(prompt, /当前工作区里已经有上一轮你做的修改/)
+})
+
+test('verification evidence rejects contradictions and empty test runs', () => {
+  const check = { command: 'npm test', exitCode: 0, passed: 10, failed: 0, skipped: 0 }
+  assert.equal(verificationVerdict('10 个通过', [check]), 'pass')
+  assert.equal(verificationVerdict('通过', [{ ...check, exitCode: 2 }]), 'fail')
+  assert.equal(verificationVerdict('通过', [{ ...check, failed: 1 }]), 'fail')
+  assert.equal(verificationVerdict('通过', [{ ...check, passed: 0 }]), 'unknown')
+  assert.equal(verificationVerdict('通过', [{ ...check, exitCode: '0' }]), 'unknown')
+  assert.equal(verificationVerdict('编译通过，退出码 1'), 'fail')
+  assert.equal(interpretResult({ structured: { status: 'fixed' } }).status, 'failed')
+  assert.equal(interpretResult({ stopReason: 'completed', output: [{type:'text',text:'{"status":["fixed"]}'}] }).status, 'failed')
 })

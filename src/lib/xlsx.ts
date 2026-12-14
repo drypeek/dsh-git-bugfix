@@ -13,18 +13,7 @@ const HEADER_ALIASES = {
   registeredAt: ['登记时间', '创建时间', '创建日期', '提交时间', '提交日期', '日期', '时间', 'created', 'date'],
 } as const
 
-export interface ImportedBugRow {
-  key: string
-  row: number
-  id: string
-  title: string
-  analysis: string
-  tags: string
-  note: string
-  url: string
-  attachmentDir: string
-  registeredAt: string
-}
+export type ImportedBugRow = import('./types.js').DefectInput
 
 export function readWorkbookRows(input: Buffer | Uint8Array): {
   sheetName: string | undefined

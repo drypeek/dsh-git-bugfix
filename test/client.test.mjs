@@ -129,3 +129,10 @@ test('every literal locale key used by the browser half exists', async () => {
   }
   assert.equal(typeof locale.meta.description, 'string')
 })
+
+test('integration UI requires explicit confirmation before cleaning unfinished fixes', async () => {
+  const source = await readFile(join(root, 'src', 'client', 'components', 'WorkbenchView.ts'), 'utf8')
+  assert.match(source, /confirmCleanup: cleanupBeforeIntegrate > 0/)
+  assert.match(source, /integrateCleanupConfirm/)
+  assert.match(source, /integration\.cleanupWarning/)
+})

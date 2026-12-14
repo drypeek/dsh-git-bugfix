@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile } from 'node:fs/promises'
+import { lstat, mkdir, open, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
 import {
@@ -14,6 +14,8 @@ import {
   createApplyWorktree,
   createWorktree,
   headSha,
+  indexGuard,
+  indexSnapshot,
   listWorktrees,
   mergeBranch,
   pendingOperation,
@@ -21,6 +23,7 @@ import {
   resetBackOne,
   revertCommit,
   stageFiles,
+  workspaceSnapshot,
   worktreeStatus,
 } from '../git.js'
 import { checkTip, rememberTip } from '../lifecycle.js'
@@ -199,6 +202,16 @@ export function applyToBugfixBranch(ctx: IntegrationContext, record: any, bug: a
   return run
 }
 
+// If a very large index cannot be inspected, preserve the pending merge for
+// manual resolution. An empty guard will never match a valid SHA-256 digest.
+async function captureIndexGuard(dir: string, files: string[]): Promise<string> {
+  try {
+    return indexGuard(await indexSnapshot(dir), files)
+  } catch {
+    return ''
+  }
+}
+
 export async function applyNow(ctx: IntegrationContext, record: any, bug: any, mode: 'auto' | 'manual'): Promise<{ status: string; merge: any }> {
   if (!record.bugs.some((item: any) => item.fix === bug.fix) || !['done', 'pending'].includes(bug.fix.status)) {
     throw new FixerError('already-applied', '修复状态已变化，请刷新后重试')
@@ -250,6 +263,8 @@ export async function applyNow(ctx: IntegrationContext, record: any, bug: any, m
       key: bug.key,
       dir: worktree,
       files: applied.conflict,
+      originalConflicts: applied.conflict,
+      indexGuard: await captureIndexGuard(worktree, applied.conflict),
       branch: integration.branch,
       mode,
       temp: false,
@@ -374,6 +389,8 @@ export async function integrateBranch(ctx: IntegrationContext, record: any): Pro
         key: '',
         dir,
         files: merged.conflict,
+        originalConflicts: merged.conflict,
+        indexGuard: await captureIndexGuard(dir, merged.conflict),
         branch: record.settings.baseBranch,
         mode: 'manual',
         temp,
@@ -401,14 +418,16 @@ export async function continueMergeRecord(
   if (merge.aiResolving === true && (internalAiOperation === undefined || record.runtime.mergeAi !== internalAiOperation)) {
     throw new FixerError('ai-resolving', 'AI 正在解决冲突，请先停止 AI 处理并等待其结束')
   }
+  await assertMergeTarget(record, merge)
+  if (internalAiOperation && indexGuard(await indexSnapshot(merge.dir), merge.originalConflicts ?? merge.files) !== merge.indexGuard) {
+    throw new FixerError('merge-index-changed', '提交前检测到其他暂存内容，已暂停自动合并')
+  }
   if (merge.kind === 'integration-merge') {
-    await assertMergeTarget(record, merge)
     const continued = await continueMergeIn(merge.dir)
     if (!continued.ok) throw new FixerError('merge-conflict', continued.message)
     await finalizeIntegrationMerge(ctx.host, record, merge)
     return snapshot(record)
   }
-  await assertMergeTarget(record, merge)
   const continued = await continueCherryPickIn(merge.dir)
   if (!continued.ok) throw new FixerError('merge-conflict', continued.message)
   const bug = record.bugs.find((candidate: any) => candidate.key === merge.key)
@@ -457,27 +476,73 @@ export async function abortMergeRecord(ctx: IntegrationContext, record: any): Pr
 
 export async function readConflictFile(record: any, file: string): Promise<any> {
   if (record.merge === null) throw new FixerError('no-merge', '当前没有等待处理的合并冲突')
-  const mergeDir = path.resolve(record.merge.dir)
+  const merge = record.merge
+  await assertMergeTarget(record, merge)
+  return readConflictContents(merge, file, 256 * 1024)
+}
+
+async function readConflictContents(merge: { dir: string; files: string[] }, file: string, maxBytes: number) {
+  const mergeDir = path.resolve(merge.dir)
   const target = path.resolve(mergeDir, file)
   const relative = path.relative(mergeDir, target)
   if (relative.startsWith('..') || path.isAbsolute(relative) || relative === '') {
     throw new FixerError('invalid-path', '文件路径不在冲突处理目录内')
   }
+  const normalizedRelative = relative.split(path.sep).join('/')
+  const isConflictFile = merge.files.some((candidate: unknown) =>
+    typeof candidate === 'string' && path.posix.normalize(candidate.replaceAll('\\', '/')) === normalizedRelative,
+  )
+  if (!isConflictFile) throw new FixerError('invalid-path', '只能预览当前合并冲突文件')
   if (!existsSync(target)) {
     return { ok: true, file, comparison: { kind: 'missing', path: file } }
   }
-  const bytes = await readFile(target)
+  let info
+  try {
+    info = await lstat(target)
+    if (!info.isFile()) throw new FixerError('invalid-path', '冲突路径不是普通文件')
+    const canonicalRoot = await realpath(mergeDir)
+    const canonicalTarget = await realpath(target)
+    const canonicalRelative = path.relative(canonicalRoot, canonicalTarget)
+    if (canonicalRelative.startsWith('..') || path.isAbsolute(canonicalRelative)) {
+      throw new FixerError('invalid-path', '冲突文件路径包含符号链接越界')
+    }
+  } catch (error) {
+    if (error instanceof FixerError) throw error
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { ok: true, file, comparison: { kind: 'missing', path: file } }
+    }
+    throw new FixerError('invalid-path', '无法读取冲突文件')
+  }
+  const handle = await open(target, 'r')
+  let bytes: Buffer
+  let truncated: boolean
+  try {
+    const opened = await handle.stat()
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) {
+      throw new FixerError('invalid-path', '冲突文件已变化，请刷新重试')
+    }
+    truncated = opened.size > maxBytes
+    const prefix = Buffer.alloc(Math.min(maxBytes, opened.size))
+    let offset = 0
+    while (offset < prefix.length) {
+      const { bytesRead } = await handle.read(prefix, offset, prefix.length - offset, offset)
+      if (!bytesRead) break
+      offset += bytesRead
+    }
+    bytes = prefix.subarray(0, offset)
+  } finally {
+    await handle.close()
+  }
   if (bytes.includes(0)) {
     return { ok: true, file, comparison: { kind: 'binary', path: file } }
   }
-  const maxBytes = 256 * 1024
   const text = bytes.subarray(0, maxBytes).toString('utf8')
   const rawLines = text === '' ? [] : text.split(/\r?\n/)
   if (text.endsWith('\n') && rawLines[rawLines.length - 1] === '') rawLines.pop()
   return {
     ok: true,
     file,
-    truncated: bytes.length > maxBytes,
+    truncated,
     comparison: {
       kind: 'conflict',
       path: file,
@@ -538,6 +603,29 @@ export async function runResolveMergeWithAi(
 
   const controller = new AbortController()
   const operation: any = { controller, activation: undefined, cancelled: false, committing: false }
+  // The merge operation may already have staged non-conflicting files. Keep a
+  // baseline of both paths and index objects so an AI resolver cannot introduce an unrelated file
+  // that would later be included by `git commit`.
+  if (merge.indexGuard === '') throw new FixerError('merge-index-unavailable', '无法确认原始暂存状态，请人工处理当前冲突')
+  const beforeWorkspace = await workspaceSnapshot(merge.dir)
+  merge.originalConflicts ??= [...merge.files]
+  const initialDigest = indexGuard(beforeWorkspace.index, merge.originalConflicts)
+  // Keep the same baseline across retries, including a restart after cancellation.
+  merge.indexGuard ??= initialDigest
+  if (initialDigest !== merge.indexGuard) {
+    throw new FixerError('merge-index-changed', '非冲突文件的暂存内容已变化，请人工检查后继续或中止合并')
+  }
+  const conflictPaths = new Set<string>(merge.files)
+  const unexpectedPaths = (current: Awaited<ReturnType<typeof workspaceSnapshot>>): string[] => {
+    const paths = new Set<string>()
+    for (const file of current.paths) {
+      if (!beforeWorkspace.paths.has(file) && !conflictPaths.has(file)) paths.add(file)
+    }
+    for (const file of new Set([...beforeWorkspace.index.keys(), ...current.index.keys()])) {
+      if (!conflictPaths.has(file) && beforeWorkspace.index.get(file) !== current.index.get(file)) paths.add(file)
+    }
+    return [...paths].sort()
+  }
   record.runtime.mergeAi = operation
   try {
     merge.aiResolving = true
@@ -583,10 +671,25 @@ export async function runResolveMergeWithAi(
     }
 
     ensureAiActive()
+    const afterAi = await workspaceSnapshot(merge.dir)
+    const unexpectedBeforeStage = unexpectedPaths(afterAi)
+    if (unexpectedBeforeStage.length > 0) {
+      await ctx.host.store.save(record)
+      return {
+        state: snapshot(record),
+        resolved: false,
+        message: `AI 修改了非冲突文件，已暂停自动合并：${unexpectedBeforeStage.slice(0, 20).join('、')}`,
+      }
+    }
     const stillMarked: string[] = []
     for (const file of merge.files as string[]) {
       try {
-        const text = await readFile(path.join(merge.dir, file), 'utf8')
+        const preview = await readConflictContents(merge, file, 8 * 1024 * 1024)
+        if (preview.truncated || !preview.comparison.lines) {
+          stillMarked.push(file)
+          continue
+        }
+        const text = preview.comparison.lines.join('\n')
         if (/^<<<<<<<\s|^=======\s*$|^>>>>>>>\s/m.test(text)) stillMarked.push(file)
       } catch {
         stillMarked.push(file)
@@ -607,6 +710,16 @@ export async function runResolveMergeWithAi(
     const staged = await stageFiles(merge.dir, merge.files, controller.signal)
     if (!staged.ok) {
       return { state: snapshot(record), resolved: false, message: `暂存冲突文件失败：${staged.message}` }
+    }
+    const afterStage = await workspaceSnapshot(merge.dir)
+    const unexpectedAfterStage = unexpectedPaths(afterStage)
+    if (unexpectedAfterStage.length > 0) {
+      await ctx.host.store.save(record)
+      return {
+        state: snapshot(record),
+        resolved: false,
+        message: `检测到非冲突文件已被暂存，已暂停自动合并：${unexpectedAfterStage.slice(0, 20).join('、')}`,
+      }
     }
     const remaining = await conflictedFiles(merge.dir)
     if (remaining.length > 0) {

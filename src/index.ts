@@ -157,8 +157,8 @@ export function apply(ctx: CordisContext): void {
     return { ok: true, state: result.state, merge: result.merge }
   })
 
-  route('/api/dsh-git-bugfix/integrate', 'POST', 'json', async ({ facts }) => {
-    const result = await fixer.integrate(facts)
+  route('/api/dsh-git-bugfix/integrate', 'POST', 'json', async ({ facts, body }) => {
+    const result = await fixer.integrate(facts, { confirmCleanup: body?.confirmCleanup === true })
     return { ok: true, state: result.state, merge: result.merge }
   })
 

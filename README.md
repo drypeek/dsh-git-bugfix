@@ -104,15 +104,20 @@ dsh plugin --profile desktop add dsh-git-bugfix@0.4.2
 
 ```bash
 git clone https://github.com/drypeek/dsh-git-bugfix.git
+cd dsh-git-bugfix
+npm ci
+npm run build
 dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
 ```
+
+源码仓库不提交 `dist/` 生成目录。本地链接前以及修改 TypeScript 源码后，请运行 `npm ci`（首次安装）和 `npm run build`。执行 `npm pack` 时会自动构建服务端入口 `dist/index.js` 和浏览器入口 `dist/client.js`。
 
 > [!TIP]
 > 如果你之前安装过旧包名 `dsh-bugfix`，建议先执行 `dsh plugin --profile desktop remove dsh-bugfix` 移除旧链接，再安装 `dsh-git-bugfix`。
 
 安装后默认启用：
-- 修改过后端文件（`index.js`、`lib/`）需要重启一次 DSH；
-- 仅修改前端文件（`client.js`）刷新 DSH 页面即可生效。
+- 修改过后端 TypeScript 文件（`src/index.ts`、`src/lib/`）后运行 `npm run build`，然后重启一次 DSH；
+- 修改前端 TypeScript 文件（`src/client/`）后运行 `npm run build`，刷新 DSH 页面即可生效。
 
 ---
 
@@ -158,16 +163,11 @@ dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
 
 ```text
 dsh-git-bugfix/
-├── index.js              # DSH 后端插件入口、HTTP API 路由注册与子代理调用适配
-├── client.js             # DSH 前端工作台 UI、截图粘贴与右侧栏 Diff/冲突预览
+├── src/index.ts          # DSH 后端插件入口、HTTP API 路由注册与子代理调用适配
+├── src/client/           # DSH 前端工作台 UI、截图粘贴与右侧栏 Diff/冲突预览
 ├── cordis.patch.yml      # Cordis 插件挂载声明
-├── lib/
-│   ├── xlsx.js           # Excel (.xlsx) / CSV 解析、列名别名匹配与同行图片提取
-│   ├── git.js            # Git worktree、cherry-pick、冲突提取与安全拦截
-│   ├── paths.js          # 插件可控路径与符号链接越界校验
-│   ├── skills.js         # 目标仓库缺陷修复 skill 读取与摘要
-│   ├── state.js          # 本地状态持久化、临时图片生命周期清理与队列管理
-│   └── fixer.js          # 修复调度器、提示词构建、AI 冲突解决与撤回/合并流程
+├── src/lib/              # Git、状态、表格解析、修复调度与安全边界模块
+├── dist/                 # npm pack 或 npm run build 生成的运行时代码
 ├── locale/               # 中英文 UI 文案
 └── test/                 # Node 原生单元与流程测试
 ```
@@ -177,6 +177,7 @@ dsh-git-bugfix/
 ```bash
 npm run check
 npm test
+npm run verify:package
 ```
 
 ---

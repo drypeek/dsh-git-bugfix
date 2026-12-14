@@ -25,6 +25,7 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
     const [resolvingAi, setResolvingAi] = useState(false)
     const [cancellingAi, setCancellingAi] = useState(false)
     const [resetIntegrationConfirm, setResetIntegrationConfirm] = useState(false)
+    const [integrateCleanupConfirm, setIntegrateCleanupConfirm] = useState(false)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const previousBatchRunning = useRef<boolean | null>(null)
 
@@ -64,6 +65,7 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
     const integration = data?.integration ?? null
     const integrationActive = integration !== null && integration.status === 'active'
     const appliedOnBranch = integration?.appliedCount ?? 0
+    const cleanupBeforeIntegrate = bugs.filter(bug => !['idle', 'merged', 'resolved', 'applied'].includes(bug.fix.status)).length
     const canIntegrate = integrationActive && appliedOnBranch > 0 && merge === null && batch.running !== true
       && (counts.preparing ?? 0) + (counts.running ?? 0) === 0
     const repo = data?.repo
@@ -310,13 +312,24 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
       }
     }, [ctx, cwd, sessionId, setActionError])
 
+    useEffect(() => {
+      setIntegrateCleanupConfirm(false)
+      setResetIntegrationConfirm(false)
+      setClearConfirm(false)
+    }, [sessionId, cwd, integration?.branch, cleanupBeforeIntegrate])
+
     const onIntegrate = useCallback(async () => {
-      const response = await call(API.integrate, {})
+      if (cleanupBeforeIntegrate > 0 && !integrateCleanupConfirm) {
+        setIntegrateCleanupConfirm(true)
+        return
+      }
+      const response = await call(API.integrate, { confirmCleanup: cleanupBeforeIntegrate > 0 })
       if (response !== undefined) {
         setResetIntegrationConfirm(false)
+        setIntegrateCleanupConfirm(false)
         if (response.merge === null) setNotice(t('integration.mergeDone'))
       }
-    }, [call, setNotice, t])
+    }, [call, cleanupBeforeIntegrate, integrateCleanupConfirm, setNotice, t])
 
     const onResetIntegration = useCallback(async () => {
       const response = await call(API.integrationReset, {}, t('integration.resetDone'))
@@ -437,12 +450,22 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
               integration.status === 'merged' && h('span', { className: 'bf-tag bf-tag--success' }, text(t, 'integration.mergedAt', { branch: integration.baseBranch })),
             ),
             h('div', { className: 'bf-row bf-row--tight' },
-              canIntegrate && h(Button, {
+              canIntegrate && !integrateCleanupConfirm && h(Button, {
                 variant: 'soft',
                 disabled: busy,
                 onClick: onIntegrate,
                 title: t('integration.mergeHint'),
               }, t('integration.merge')),
+              canIntegrate && integrateCleanupConfirm && h(Button, {
+                variant: 'danger',
+                disabled: busy,
+                onClick: onIntegrate,
+              }, t('integration.mergeCleanupConfirm')),
+              canIntegrate && integrateCleanupConfirm && h(Button, {
+                variant: 'ghost',
+                disabled: busy,
+                onClick: () => setIntegrateCleanupConfirm(false),
+              }, t('integration.mergeCleanupCancel')),
               integrationActive && !resetIntegrationConfirm && h(Button, {
                 variant: 'ghost',
                 disabled: busy,
@@ -459,6 +482,7 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
               }, t('integration.resetCancel')),
             ),
           ),
+          integrationActive && integrateCleanupConfirm && h('div', { className: 'bf-muted bf-integration-hint' }, text(t, 'integration.cleanupWarning', { count: cleanupBeforeIntegrate })),
           integrationActive && resetIntegrationConfirm && h('div', { className: 'bf-muted bf-integration-hint' }, t('integration.resetHint')),
         )
         : h('div', { className: 'bf-muted bf-integration-hint' }, t('integration.none')),

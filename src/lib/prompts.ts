@@ -227,7 +227,8 @@ export function buildFixPrompt({
   }
   lines.push('## 编译验证')
   if (verify) {
-    lines.push('本次**开启**编译验证：按仓库构建方式执行必要编译/测试并把命令与结果写入 `verification`；不通过则继续修复或上报。')
+    lines.push('请在 verificationChecks 数组逐项报告实际执行的 command 和整数 exitCode，测试命令还需提供 passed、failed、skipped 三项非负整数，纯编译命令省略计数。')
+    lines.push('本次**开启**编译验证：按仓库构建方式执行必要编译/测试，并在 `verification` 中逐项记录命令、退出码、通过/失败/跳过数量及关键输出。只有实际执行且退出码为 0、没有失败且至少有有效通过结果时才可报告“通过”；没有执行、仅跳过或数量为 0 时写“未验证”或“无法确认”，不可以声称通过。不通过则继续修复或上报。')
   } else {
     lines.push('本次**关闭**编译验证：不要运行构建命令，`verification` 写“未验证”。')
   }

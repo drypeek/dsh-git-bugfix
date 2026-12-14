@@ -3,20 +3,19 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
-import { changedFiles, commitAll, createApplyWorktree, createWorktree, fileDiff, git, removeWorktree } from '../git.js'
-import { rememberTip } from '../lifecycle.js'
+import { assertManagedWorktree, branchHead, changedFiles, commitAll, createApplyWorktree, createWorktree, fileDiff, git, worktreeStatus } from '../git.js'
+import { checkTip, rememberTip } from '../lifecycle.js'
 import { buildFixPrompt } from '../prompts.js'
 import { readSkillBody } from '../skills.js'
 import { clampParallel, effectiveCommitTemplate, renderCommitMessage, snapshot, STATE_DIR } from '../state.js'
 import { verificationVerdict } from '../verification.js'
 import { saveBugImages } from './attachments.js'
-import { safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
+import { recordCleanupWarning, safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
 import {
   applyToBugfixBranch,
   assertFixTarget,
   type IntegrationContext,
   setApplyDeferred,
-  withdrawAppliedBug,
 } from './integration.js'
 import {
   activeAndWaitingCount,
@@ -60,6 +59,59 @@ export async function resetAttempt(record: any, bug: any): Promise<void> {
     await safeRemoveWorktree(record, bug.fix.worktree, bug.fix.branch)
   }
   if (bug.fix.branch !== '') await safeDeleteBranch(record, bug.fix.branch, bug.fix.worktree)
+}
+
+async function assertFollowUpBranch(record: any, branch: string, expectedSha: string): Promise<void> {
+  if (branch === record.integration?.branch || !/^bugfix\/[a-z0-9-]+-[a-f0-9]{6}$/.test(branch)
+    || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedSha)
+    || record.ownedBranches?.[branch] !== expectedSha) {
+    throw new FixerError('follow-up-branch-changed', '原修复分支的归属或提交记录已变化，已保留现场，请检查后重新修复')
+  }
+  const head = await branchHead(record.root, branch)
+  if (head === null || head.sha !== expectedSha) {
+    throw new FixerError('follow-up-branch-changed', '原修复分支已被外部修改，已保留现场，请检查后重新修复')
+  }
+}
+
+async function rewindFollowUpBranch(
+  record: any,
+  worktree: string,
+  branch: string,
+  expectedSha: string,
+  baseSha: string,
+): Promise<void> {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseSha)) {
+    throw new FixerError('follow-up-branch-changed', '原修复基线提交记录无效，已保留现场，请检查后重新修复')
+  }
+  await assertFollowUpBranch(record, branch, expectedSha)
+  await assertManagedWorktree(record.root, worktree, branch, 'worktrees')
+  await checkTip(record, branch, worktree)
+  // Move the branch with compare-and-swap before exposing its previous commit as
+  // staged changes. A plain reset can overwrite a user commit added in between
+  // the inspection and the reset.
+  const moved = await git({
+    cwd: record.root,
+    args: ['update-ref', `refs/heads/${branch}`, baseSha, expectedSha],
+  })
+  if (moved.code !== 0) {
+    throw new FixerError('follow-up-branch-changed', '原修复分支在继续修复前发生了变化，已保留现场，请检查后重试')
+  }
+  // Updating the branch ref moves HEAD while leaving the existing worktree
+  // and index at the old commit, which is exactly the staged diff needed for
+  // a follow-up. A second reset would reintroduce a race and is unnecessary.
+  rememberTip(record, branch, baseSha)
+}
+
+async function removePreparedWorktreeSafely(record: any, worktree: string, branch: string): Promise<void> {
+  try {
+    await assertManagedWorktree(record.root, worktree, branch, 'worktrees')
+    await checkTip(record, branch, worktree)
+    // Never force-remove a preparation directory where another process may have made edits.
+    const result = await git({ cwd: record.root, args: ['worktree', 'remove', worktree] })
+    if (result.code !== 0) throw new Error(result.stderr.trim() || '准备工作区清理失败，已保留现场')
+  } catch (error) {
+    recordCleanupWarning(record, { path: worktree, branch, reason: error instanceof Error ? error.message : String(error) })
+  }
 }
 
 export async function startSingleFix(
@@ -144,41 +196,57 @@ export async function continueDefectFix(
     const previousContext = bug.fix.detail || bug.fix.summary || bug.fix.change || ''
     if (bug.fix.status === 'applied') {
       const previousDiff = await capturePreviousDiff(record, bug)
-      await ctx.withdrawAppliedBug(record, bug, reservation, { preserveBranch: true })
       const preservedBranch = bug.fix.branch
       const preservedBaseSha = bug.fix.baseSha
-      let reattachedWorktree = ''
-      if (preservedBranch !== '' && preservedBaseSha !== '') {
-        const candidate = path.join(record.root, STATE_DIR, 'worktrees', `${slugFor(bug)}-${randomUUID().slice(0, 6)}`)
-        const attached = await createApplyWorktree({ root: record.root, worktreePath: candidate, branch: preservedBranch })
-        if (attached.ok) {
-          const softened = await git({ cwd: candidate, args: ['reset', '--soft', preservedBaseSha] })
-          if (softened.code === 0) {
-            rememberTip(record, preservedBranch, preservedBaseSha)
-            reattachedWorktree = candidate
-          } else {
-            await removeWorktree(record.root, candidate).catch(() => {})
-          }
+      const preservedCommitSha = bug.fix.commitSha
+      // Validate the original fix branch before touching the integration branch.
+      // If a user added a commit after the fix was applied, withdrawing and
+      // soft-resetting it would otherwise carry that unrelated commit forward.
+      await assertFollowUpBranch(record, preservedBranch, preservedCommitSha)
+
+      const candidate = path.join(record.root, STATE_DIR, 'worktrees', `${slugFor(bug)}-${randomUUID().slice(0, 6)}`)
+      const attached = await createApplyWorktree({ root: record.root, worktreePath: candidate, branch: preservedBranch })
+      if (!attached.ok) {
+        throw new FixerError('follow-up-worktree-failed', `无法重新打开原修复工作区：${attached.message}`)
+      }
+      let withdrawn = false
+      try {
+        await assertManagedWorktree(record.root, candidate, preservedBranch, 'worktrees')
+        await checkTip(record, preservedBranch, candidate)
+        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(preservedBaseSha) || !(await worktreeStatus(candidate)).clean) {
+          throw new FixerError('follow-up-worktree-changed', '原修复基线或工作区已变化，已保留现场')
         }
-      }
-      if (reattachedWorktree !== '') {
-        bug.fix.worktree = reattachedWorktree
-        if (bug.fix.detail === '' && previousContext !== '') bug.fix.detail = previousContext
-        bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
-        bug.fix.pausedAt = 0
+        await ctx.withdrawAppliedBug(record, bug, reservation, { preserveBranch: true })
+        withdrawn = true
+        const candidateStatus = await worktreeStatus(candidate)
+        if (!candidateStatus.clean) {
+          throw new FixerError('follow-up-worktree-changed', '原修复工作区出现未提交改动，已保留现场，请检查后重试')
+        }
+        await rewindFollowUpBranch(record, candidate, preservedBranch, preservedCommitSha, preservedBaseSha)
+      } catch (error) {
+        if (!withdrawn) {
+          await removePreparedWorktreeSafely(record, candidate, preservedBranch)
+          await ctx.host.store.save(record).catch(() => {})
+          throw error
+        }
+        // The applied fix has already been withdrawn, so preserve the checked
+        // out branch and surface a retryable failure instead of deleting it.
+        bug.fix.worktree = candidate
+        bug.fix.status = 'failed'
+        bug.fix.error = error instanceof Error ? error.message : String(error)
+        bug.fix.detail = bug.fix.error
+        bug.fix.endedAt = Date.now()
         await ctx.host.store.save(record)
-        void runSingle(ctx, record, bug, sessionId, { fresh: false, guidance: effectiveGuidance, previousDiff }, reservation).catch(error => {
-          ctx.host.logger?.warn?.(`[dsh-git-bugfix] 原分支继续修复启动失败：${String(error)}`)
-        })
-        handedOff = true
-        return snapshot(record)
+        throw error
       }
-      await resetAttempt(record, bug)
+
+      bug.fix.worktree = candidate
+      if (bug.fix.detail === '' && previousContext !== '') bug.fix.detail = previousContext
       bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
       bug.fix.pausedAt = 0
       await ctx.host.store.save(record)
-      void runSingle(ctx, record, bug, sessionId, { fresh: true, guidance: effectiveGuidance, resumeContext: previousContext, previousDiff }, reservation).catch(error => {
-        ctx.host.logger?.warn?.(`[dsh-git-bugfix] 撤回并继续修复启动失败：${String(error)}`)
+      void runSingle(ctx, record, bug, sessionId, { fresh: false, guidance: effectiveGuidance, previousDiff }, reservation).catch(error => {
+        ctx.host.logger?.warn?.(`[dsh-git-bugfix] 原分支继续修复启动失败：${String(error)}`)
       })
       handedOff = true
       return snapshot(record)
@@ -199,9 +267,7 @@ export async function continueDefectFix(
     if (hasLiveWorktree) {
       await assertFixTarget(record, bug)
       if (bug.fix.commitSha !== '' && bug.fix.baseSha !== '') {
-        const softened = await git({ cwd: bug.fix.worktree, args: ['reset', '--soft', bug.fix.baseSha] })
-        if (softened.code !== 0) throw new FixerError('reset-failed', softened.stderr || '无法恢复修复工作区')
-        rememberTip(record, bug.fix.branch, bug.fix.baseSha)
+        await rewindFollowUpBranch(record, bug.fix.worktree, bug.fix.branch, bug.fix.commitSha, bug.fix.baseSha)
         bug.fix.commitSha = ''
       }
       const previousDiff = await capturePreviousDiff(record, bug)
@@ -518,7 +584,7 @@ export async function runFix(
   let status = facts.status
   let detail = facts.detail
   const verification = facts.verification
-  let verdict: string = verificationVerdict(verification)
+  let verdict: string = verificationVerdict(verification, facts.verificationChecks)
   if (record.settings.verify === true && status === 'done' && verdict !== 'pass') {
     status = 'question'
     if (verdict === 'fail') {

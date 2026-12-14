@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const BASE_ENV = {
@@ -94,19 +94,26 @@ export async function resolveRepo(cwd: string, signal?: AbortSignal): Promise<Re
   const top = await git({ cwd: resolved, args: ['rev-parse', '--show-toplevel'], signal, timeoutMs: 20000 })
   if (top.code !== 0) return null
   const root = path.resolve(top.stdout.trim())
+  // Resolve the common Git directory before inspecting HEAD. A newly
+  // initialised repository has no HEAD yet, but its metadata still belongs in
+  // `.git`, never in the project working tree.
+  const common = await git({ cwd: root, args: ['rev-parse', '--path-format=absolute', '--git-common-dir'], signal, timeoutMs: 20000 })
+  if (common.code !== 0 || !path.isAbsolute(common.stdout.trim())) {
+    throw new Error('无法确认 Git 公共目录，已停止修改本地排除规则')
+  }
+  const gitDir = path.resolve(common.stdout.trim())
   const [head, branch] = await Promise.all([
     git({ cwd: root, args: ['rev-parse', 'HEAD'], signal, timeoutMs: 20000 }),
     git({ cwd: root, args: ['symbolic-ref', '--short', '-q', 'HEAD'], signal, timeoutMs: 20000 }),
   ])
   if (head.code !== 0) {
-    return { root, gitDir: root, branch: '', detached: true, head: '', headShort: '' }
+    return { root, gitDir, branch: '', detached: true, head: '', headShort: '' }
   }
   const sha = head.stdout.trim()
   const branchName = branch.code === 0 ? branch.stdout.trim() : ''
-  const common = await git({ cwd: root, args: ['rev-parse', '--path-format=absolute', '--git-common-dir'], signal, timeoutMs: 20000 })
   return {
     root,
-    gitDir: common.code === 0 ? path.resolve(common.stdout.trim()) : root,
+    gitDir,
     branch: branchName,
     detached: branchName === '',
     head: sha,
@@ -121,8 +128,8 @@ export async function ensureLocalExclude(repo: Pick<RepoInfo, 'root' | 'gitDir'>
   let current = ''
   try {
     current = await readFile(excludePath, 'utf8')
-  } catch {
-    current = ''
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
   if (current.split(/\r?\n/).some(line => line.trim() === marker)) return
   await mkdir(path.dirname(excludePath), { recursive: true })
@@ -166,15 +173,24 @@ export async function headSha(cwd: string, signal?: AbortSignal): Promise<string
 }
 
 export async function pendingOperation(root: string, signal?: AbortSignal): Promise<PendingGitOp> {
-  const checks: Array<[Exclude<PendingGitOp, ''>, string]> = [
+  for (const name of ['rebase-merge', 'rebase-apply']) {
+    const location = await git({ cwd: root, args: ['rev-parse', '--git-path', name], signal, timeoutMs: 20000 })
+    if (location.code !== 0 || !location.stdout.trim()) throw new Error('无法确认 Git rebase 状态')
+    try {
+      if ((await stat(path.resolve(root, location.stdout.trim()))).isDirectory()) return 'rebase'
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  const checks = [
     ['cherry-pick', 'CHERRY_PICK_HEAD'],
     ['merge', 'MERGE_HEAD'],
     ['revert', 'REVERT_HEAD'],
-    ['rebase', 'rebase-merge'],
-  ]
+  ] as const
   for (const [kind, ref] of checks) {
     const result = await git({ cwd: root, args: ['rev-parse', '--verify', '--quiet', ref], signal, timeoutMs: 20000 })
     if (result.code === 0) return kind
+    if (result.code !== 1) throw new Error(result.stderr.trim() || '无法确认 Git 操作状态')
   }
   return ''
 }

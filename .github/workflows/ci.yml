@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, refactor/typescript]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, refactor/typescript]
 
 jobs:
   verify:
@@ -33,3 +33,6 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Verify packed install
+        run: npm run verify:package

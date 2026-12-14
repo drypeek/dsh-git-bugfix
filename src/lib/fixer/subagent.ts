@@ -125,7 +125,6 @@ export function buildActivationSpec({ provider, label, cwd, prompt, parent, sign
 
 export function extractStructuredFromText(outputText: string): Record<string, unknown> | undefined {
   if (typeof outputText !== 'string' || outputText.trim() === '') return undefined
-  const validStatuses = new Set(['fixed', 'needs_confirmation', 'failed'])
   const candidates: string[] = []
   const fencedPattern = /```(?:json)?\s*([\s\S]*?)```/gi
   for (const match of outputText.matchAll(fencedPattern)) {
@@ -148,7 +147,7 @@ export function extractStructuredFromText(outputText: string): Record<string, un
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     try {
       const parsed = JSON.parse(candidates[i]) as Record<string, unknown>
-      if (parsed !== null && typeof parsed === 'object' && validStatuses.has(String(parsed.status))) {
+      if (isRecord(parsed) && 'status' in parsed) {
         return parsed
       }
     } catch {
@@ -165,8 +164,38 @@ export interface InterpretedResult {
   summary: string
   detail: string
   verification: string
+  verificationChecks?: unknown
   declaredFiles: string[]
   outputText: string
+}
+
+const FIX_RESULT_STATUS = {
+  fixed: 'done',
+  needs_confirmation: 'question',
+  failed: 'failed',
+} as const
+
+type FixResultStatus = keyof typeof FIX_RESULT_STATUS
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isFixResultStatus(value: unknown): value is FixResultStatus {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FIX_RESULT_STATUS, value)
+}
+
+function failedResult(outputText: string, detail: string): InterpretedResult {
+  return {
+    status: 'failed',
+    cause: '',
+    change: '',
+    summary: '',
+    detail,
+    verification: '',
+    declaredFiles: [],
+    outputText,
+  }
 }
 
 export function interpretResult(result: any): InterpretedResult {
@@ -176,47 +205,41 @@ export function interpretResult(result: any): InterpretedResult {
   const outputText = Array.isArray(result.output)
     ? result.output.filter((block: any) => block !== null && typeof block === 'object' && block.type === 'text').map((block: any) => String(block.text ?? '')).join('\n').trim()
     : ''
-  const structured = (result.structured !== undefined && result.structured !== null && typeof result.structured === 'object')
+  // A structured result from an aborted/timed-out activation is stale data. It
+  // must never turn an unsuccessful activation into a successful fix.
+  if (result.stopReason !== 'completed') {
+    const diagnostic = typeof result.diagnostic === 'string' && result.diagnostic !== '' ? `：${result.diagnostic}` : ''
+    const trailing = outputText !== '' ? `\n\n${outputText.slice(0, 4000)}` : ''
+    return failedResult(outputText, `修复未正常结束（${String(result.stopReason)}）${diagnostic}${trailing}`)
+  }
+
+  const hasStructured = result.structured !== undefined && result.structured !== null
+  if (hasStructured && !isRecord(result.structured)) {
+    return failedResult(outputText, 'AI 上报的修复结果格式无效，未生成修复提交，请重新修复或人工确认')
+  }
+  const structured = hasStructured
     ? result.structured
-    : (result.stopReason === 'completed' ? extractStructuredFromText(outputText) : undefined)
-  if (structured !== undefined && structured !== null && typeof structured === 'object') {
-    const statusMap: Record<string, string> = { fixed: 'done', needs_confirmation: 'question', failed: 'failed' }
-    const status = statusMap[String(structured.status)] ?? 'failed'
+    : extractStructuredFromText(outputText)
+  if (structured !== undefined) {
+    if (!isFixResultStatus(structured.status)) {
+      return failedResult(outputText, 'AI 上报的修复状态无效，未生成修复提交，请重新修复或人工确认')
+    }
+    const status = structured.status === 'fixed'
+      ? 'done'
+      : (structured.status === 'needs_confirmation' ? 'question' : 'failed')
     return {
       status,
       cause: String(structured.cause ?? '').trim(),
       change: String(structured.change ?? '').trim(),
       summary: String(structured.summary ?? '').trim(),
       detail: String(structured.detail ?? '').trim(),
-      verification: String(structured.verification ?? '').trim(),
+      verification: typeof structured.verification === 'string' ? structured.verification.trim() : '',
+      verificationChecks: structured.verificationChecks,
       declaredFiles: Array.isArray(structured.files) ? structured.files.filter((item: unknown): item is string => typeof item === 'string') : [],
       outputText,
     }
   }
-  if (result.stopReason !== 'completed') {
-    const diagnostic = typeof result.diagnostic === 'string' && result.diagnostic !== '' ? `：${result.diagnostic}` : ''
-    const trailing = outputText !== '' ? `\n\n${outputText.slice(0, 4000)}` : ''
-    return {
-      status: 'failed',
-      cause: '',
-      change: '',
-      summary: '',
-      detail: `修复未正常结束（${String(result.stopReason ?? 'unknown')}）${diagnostic}${trailing}`,
-      verification: '',
-      declaredFiles: [],
-      outputText,
-    }
-  }
-  return {
-    status: 'failed',
-    cause: '',
-    change: '',
-    summary: '',
-    detail: `AI 没有按约定调用 structured_output 上报结果。最后输出：\n${outputText.slice(0, 4000) || '（无输出）'}`,
-    verification: '',
-    declaredFiles: [],
-    outputText,
-  }
+  return failedResult(outputText, `AI 没有按约定调用 structured_output 上报结果。最后输出：\n${outputText.slice(0, 4000) || '（无输出）'}`)
 }
 
 export async function ensureRepoBrief(

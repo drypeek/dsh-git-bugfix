@@ -16,16 +16,28 @@ export type FixStatus =
 export type VerificationVerdict = 'pass' | 'fail' | 'none' | 'unknown'
 export type DiagnoseMode = 'ask_first' | 'thorough'
 export type SubagentProvider = 'spawn' | 'codex'
-export type MergeKind = 'fix-apply' | 'integrate'
+export type MergeKind = 'fix-apply' | 'integration-merge'
+export type ApplyMode = 'auto' | 'manual'
 
 export interface BugAttachment {
   name: string
   path: string
+  mime?: string
 }
 
 export interface GuidanceEntry {
   at: number
   text: string
+}
+
+/** A file returned by git diff --numstat. */
+export interface FileChange {
+  path: string
+  display: string
+  added: number
+  deleted: number
+  binary: boolean
+  untracked: boolean
 }
 
 export interface FixState {
@@ -37,7 +49,7 @@ export interface FixState {
   detail: string
   verification: string
   verificationVerdict: VerificationVerdict
-  files: string[]
+  files: FileChange[]
   branch: string
   worktree: string
   baseBranch: string
@@ -54,13 +66,18 @@ export interface FixState {
   appliedAt: number
   mergedAt: number
   discardedAt: number
-  appliedBy: string
+  appliedBy: '' | ApplyMode
   guidance: GuidanceEntry[]
   attachments: BugAttachment[]
 }
 
-export interface DefectRecord {
+export interface DefectRecord extends DefectInput {
+  fix: FixState
+}
+
+export interface DefectInput {
   key: string
+  row: number
   id: string
   title: string
   analysis: string
@@ -69,7 +86,6 @@ export interface DefectRecord {
   registeredAt: string
   url: string
   attachmentDir: string
-  fix: FixState
 }
 
 export interface RepoSettings {
@@ -85,9 +101,10 @@ export interface RepoSettings {
 
 export interface BranchInfo {
   name: string
+  headShort: string
+  committedAt: number
   current: boolean
-  worktree: string
-  sha: string
+  checkedOut: '' | 'current' | 'elsewhere'
 }
 
 export interface IntegrationState {
@@ -100,18 +117,21 @@ export interface IntegrationState {
   mergedAt: number
 }
 
+/** Persisted merge state. The target branch is stored as `branch`. */
 export interface MergeState {
   kind: MergeKind
   key: string
-  sourceBranch: string
-  targetBranch: string
   dir: string
-  temp: boolean
   files: string[]
+  branch: string
+  mode: ApplyMode
+  temp: boolean
+  message: string
   startedAt: number
-  aiResolving: boolean
-  aiMessage: string
-  aiChildSessionId: string
+  indexGuard?: string
+  originalConflicts?: string[]
+  aiResolving?: boolean
+  aiCancelling?: boolean
 }
 
 export interface CleanupWarning {
@@ -146,14 +166,21 @@ export interface ActiveRunEntry {
   kind?: 'run' | 'reserve' | 'withdraw'
 }
 
+export interface MergeAiOperation {
+  controller: AbortController
+  activation?: SubagentActivation
+  cancelled: boolean
+  committing: boolean
+}
+
 export interface RepoRuntime {
   active: Map<string, ActiveRunEntry>
   waiters: Map<string, ActiveRunEntry>
   queue: string[]
   batchPromise: Promise<void> | null
-  mergeLock: Promise<void>
-  mergeAiAbort: AbortController | null
-  mergeAiActivation: SubagentActivation | null
+  applyChain: Promise<void>
+  briefPromise: Promise<string | null> | null
+  mergeAi: MergeAiOperation | null
 }
 
 export interface RepoSkillInfo {
@@ -168,19 +195,23 @@ export interface RepoSkillInfo {
 export interface ModelSummary {
   provider: string
   model: string
-  reasoningEffort: string
-  label: string
-  supportsVision: boolean
+  reasoningEffort: string | null
+  live: boolean
+  label?: string
+  supportsVision?: boolean
 }
 
 export interface RepoRecord {
   version: number
   root: string
+  gitDir: string
   branch: string
+  detached: boolean
   head: string
-  isRepo: boolean
+  headShort: string
   settings: RepoSettings
   branches: BranchInfo[]
+  allBranchNames: string[]
   skills: RepoSkillInfo[]
   integration: IntegrationState | null
   merge: MergeState | null
@@ -191,24 +222,56 @@ export interface RepoRecord {
   batch: BatchState
   model: ModelSummary | null
   runtime: RepoRuntime
-  lastSavedAt: number
+  saveChain: Promise<void>
+  updatedAt: number
+}
+
+export interface SnapshotRepo {
+  isGit: true
+  root: string
+  branch: string
+  detached: boolean
+  headShort: string
+  stateDir: string
+}
+
+export interface SnapshotIntegration extends IntegrationState {
+  appliedCount: number
+  activeBranchExists: boolean
+}
+
+export interface SnapshotSkill {
+  name: string
+  description: string
+  path: string
+  source: string
+  score: number
+  selected: boolean
+}
+
+export interface SnapshotBatch extends BatchState {
+  activeKeys: string[]
 }
 
 export interface RepoSnapshot {
-  root: string
-  branch: string
-  head: string
-  isRepo: boolean
+  ok: true
+  repo: SnapshotRepo
   settings: RepoSettings
+  settingsComplete: boolean
+  settingsMissing: string[]
+  commitPreview: string
+  defaultCommitTemplate: string
   branches: BranchInfo[]
-  skills: RepoSkillInfo[]
-  integration: IntegrationState | null
-  merge: Omit<MergeState, 'dir' | 'temp'> | null
+  skills: SnapshotSkill[]
+  integration: SnapshotIntegration | null
+  merge: MergeState | null
   cleanupWarnings: CleanupWarning[]
-  repoBrief: { baseBranch: string; baseSha: string; generatedAt: number } | null
-  bugs: DefectRecord[]
-  batch: BatchState
+  batch: SnapshotBatch
+  repoBrief: RepoBrief | null
   model: ModelSummary | null
+  counts: Record<FixStatus, number>
+  bugs: DefectRecord[]
+  updatedAt: number
 }
 
 export interface RequestFacts {

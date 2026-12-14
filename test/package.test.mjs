@@ -32,10 +32,24 @@ test('the bundle manifest is complete for local install and npm packing', async 
   assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar-right'))
   assert.equal(pkg.exports['.'], './dist/index.js')
   assert.equal(pkg.exports['./client'], './dist/client.js')
+  assert.equal(pkg.scripts.clean, 'node scripts/clean-dist.mjs')
+  assert.equal(pkg.scripts.prepack, 'npm run build && npm run check')
+  assert.equal(pkg.scripts['verify:package'], 'node scripts/verify-package.mjs')
+  assert.equal(pkg.scripts.test, 'npm run build && node scripts/run-tests.mjs')
   for (const required of ['dist', 'docs', 'icon.svg', 'cordis.patch.yml']) {
     assert.ok(pkg.files.includes(required), `files must include ${required}`)
   }
   for (const exported of ['./locale/*.json', './icon']) assert.ok(exported in pkg.exports)
+})
+
+test('the source checkout instructions build generated entries before linking', async () => {
+  const readme = await readFile(join(root, 'README.md'), 'utf8')
+  const readmeEn = await readFile(join(root, 'README.en.md'), 'utf8')
+  for (const document of [readme, readmeEn]) {
+    assert.match(document, /npm (?:ci|install)/)
+    assert.match(document, /npm run build/)
+    assert.match(document, /dist[\\/]index\.js|generated/i)
+  }
 })
 
 test('the bundle patch inserts the host row', async () => {
