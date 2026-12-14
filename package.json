@@ -1,6 +1,6 @@
 {
   "name": "dsh-git-bugfix",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/drypeek/dsh-git-bugfix.git"
@@ -28,7 +28,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "scripts": {
     "check": "node --check index.js && node --check client.js",

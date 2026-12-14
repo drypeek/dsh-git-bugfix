@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- **Follow-up Re-fix Context & Branch Reuse**: Preserve the previous round's unified diff (`<previous_diff>`) and add a diff self-check instruction when continuing with user feedback; when following up on an `applied` fix, withdraw from the integration branch while preserving and re-attaching the original defect branch in a new worktree directory (falling back to a fresh branch if unavailable).
+- **DSH 0.3 Compatibility**: Widen `engines.dsh` from `>=0.2.2-rc.5 <0.3.0-0` to `>=0.2.2-rc.5 <0.4.0-0` so DeepSeek Harness `0.3.0-rc1` and `0.3.x` can install the plugin.
+
 ## 0.4.1
 
 - Check worktree identity and expected commits before modifying Git state. Cleanup no longer sweeps branches by name.

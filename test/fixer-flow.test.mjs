@@ -1817,16 +1817,21 @@ test('continueFix allows user feedback on done and applied fixes', async () => {
     assert.equal(record.bugs[0].fix.worktree, firstWorktree)
     assert.match(specs[1].prompt[0].text, /第一版边界不对，请再调整/)
     assert.match(specs[1].prompt[0].text, /第一版改动说明/)
+    assert.match(specs[1].prompt[0].text, /<previous_diff>/)
 
-    // Apply onto bug-fix branch, then follow up on applied (withdraw + fresh worktree with feedback).
+    // Apply onto bug-fix branch, then follow up on applied (withdraw + re-attach original branch in new worktree dir).
     await fixer.merge(request, key)
     assert.equal(record.bugs[0].fix.status, 'applied')
+    const appliedBranch = record.bugs[0].fix.branch
 
     await fixer.continueFix(request, key, '合入后测出仍有问题，请改用另一种方案')
     await waitFor(() => record.bugs[0].fix.status === 'done' && record.bugs[0].fix.attempt === 3)
+    assert.equal(record.bugs[0].fix.branch, appliedBranch)
+    assert.notEqual(record.bugs[0].fix.worktree, firstWorktree)
     assert.match(specs[2].prompt[0].text, /合入后测出仍有问题，请改用另一种方案/)
     assert.match(specs[2].prompt[0].text, /第二版改动说明/)
-    assert.match(specs[2].prompt[0].text, /新 worktree，基线干净/)
+    assert.match(specs[2].prompt[0].text, /<previous_diff>/)
+    assert.match(specs[2].prompt[0].text, /当前工作区里已经有上一轮你做的修改/)
   } finally {
     await repo.remove()
   }

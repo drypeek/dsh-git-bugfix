@@ -352,9 +352,13 @@ test('buildFixPrompt includes follow-up guidance in fresh worktree mode without 
     resume: false,
     previousQuestion: '上一轮改了 DiscountService.cs',
     guidance: '边界条件不对，满减后还要再打折',
+    previousDiff: 'diff --git a/src.txt b/src.txt\n-export const value = 1\n+export const value = 42',
   })
   assert.match(prompt, /新 worktree，基线干净/)
   assert.match(prompt, /上一轮改了 DiscountService\.cs/)
   assert.match(prompt, /边界条件不对，满减后还要再打折/)
+  assert.match(prompt, /<previous_diff>/)
+  assert.match(prompt, /\+export const value = 42/)
+  assert.match(prompt, /对照用户意见逐条自检/)
   assert.doesNotMatch(prompt, /当前工作区里已经有上一轮你做的修改/)
 })

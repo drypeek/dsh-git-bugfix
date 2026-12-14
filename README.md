@@ -88,7 +88,7 @@ flowchart TD
 ## 安装与更新
 
 ### 环境要求
-- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）`>= 0.2.2-rc.5`（`< 0.3.0-0`）
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）`>= 0.2.2-rc.5`（`< 0.4.0-0`）
 - Node.js `>= 20`
 - Git `>= 2.36`
 
@@ -97,7 +97,7 @@ flowchart TD
 从 npm 安装：
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.4.1
+dsh plugin --profile desktop add dsh-git-bugfix@0.4.2
 ```
 
 从本地源码安装：

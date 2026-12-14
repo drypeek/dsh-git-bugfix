@@ -88,7 +88,7 @@ flowchart TD
 ## Installation & Upgrade
 
 ### Requirements
-- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) `>= 0.2.2-rc.5` (`< 0.3.0-0`)
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) `>= 0.2.2-rc.5` (`< 0.4.0-0`)
 - Node.js `>= 20`
 - Git `>= 2.36`
 
@@ -97,7 +97,7 @@ flowchart TD
 Install from npm:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.4.1
+dsh plugin --profile desktop add dsh-git-bugfix@0.4.2
 ```
 
 Merge or abandon the active integration branch before replacing the list. Appending remains available. With verification enabled, only an explicit pass permits automatic commit. Stopping AI conflict resolution leaves edits in place for manual review.
