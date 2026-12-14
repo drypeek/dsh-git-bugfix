@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { git } from '../lib/git.js'
+import { git } from '../dist/lib/git.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 export const workRoot = join(here, '..', '.tmp-tests')

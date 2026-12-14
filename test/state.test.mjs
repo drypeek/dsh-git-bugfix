@@ -4,8 +4,8 @@ import { mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { readBugList } from '../lib/xlsx.js'
-import { RepoStore, clampParallel, snapshot } from '../lib/state.js'
+import { readBugList } from '../dist/lib/xlsx.js'
+import { RepoStore, clampParallel, snapshot } from '../dist/lib/state.js'
 import { makeRepo } from './helpers.mjs'
 
 const logger = { warn() {} }

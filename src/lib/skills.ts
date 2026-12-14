@@ -1,23 +1,12 @@
-/**
- * Local repository skill discovery for the defect fixer.
- *
- * Repositories may carry a bug-fix workflow skill under
- * `.agents/skills/<name>/SKILL.md` (the same roots the Harness skill provider
- * scans). The fixer lists what the repository offers, preselects the entry that
- * looks like a bug-fix workflow, and injects the chosen skill body into each
- * fix prompt so every fix agent follows the repository's own process.
- */
-
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import type { RepoSkillInfo } from './types.js'
 
-/** Root-relative directories scanned for local skills, in priority order. */
 const SKILL_ROOTS = [
   { relative: path.join('.agents', 'skills'), source: 'project-agents' },
   { relative: path.join('.dsh', 'skills'), source: 'project-dsh' },
-]
+] as const
 
-/** Words that identify a bug-fix workflow skill, strongest first. */
 const BUGFIX_HINTS = [
   /bugfix/i,
   /bug[-_ ]?fix/i,
@@ -30,12 +19,22 @@ const BUGFIX_HINTS = [
   /fix/i,
 ]
 
-/**
- * Parse the YAML frontmatter keys this plugin cares about.
- * @param {string} text - skill file text.
- * @returns {{ name: string, description: string, whenToUse: string, body: string }} parsed fields.
- */
-export function parseSkillDocument(text) {
+export interface ParsedSkillDocument {
+  name: string
+  description: string
+  whenToUse: string
+  body: string
+}
+
+export interface SkillBodyResult {
+  name: string
+  description: string
+  path: string
+  body: string
+  truncated: boolean
+}
+
+export function parseSkillDocument(text: string): ParsedSkillDocument {
   const normalized = text.replace(/^\uFEFF/, '')
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(normalized)
   const fields = { name: '', description: '', whenToUse: '' }
@@ -58,12 +57,7 @@ export function parseSkillDocument(text) {
   return { ...fields, body: body.trim() }
 }
 
-/**
- * Score how likely a skill is the repository's bug-fix workflow.
- * @param {{ name: string, description: string, whenToUse: string }} skill - skill metadata.
- * @returns {number} score; 0 means no signal.
- */
-function bugfixScore(skill) {
+function bugfixScore(skill: Pick<RepoSkillInfo, 'name' | 'description' | 'whenToUse'>): number {
   const haystack = `${skill.name}\n${skill.description}\n${skill.whenToUse}`
   let score = 0
   for (let index = 0; index < BUGFIX_HINTS.length; index += 1) {
@@ -76,14 +70,7 @@ function bugfixScore(skill) {
   return score
 }
 
-/**
- * Read one skill candidate from a directory bundle or a flat file.
- * @param {string} file - absolute `SKILL.md` or flat `.md` path.
- * @param {string} source - discovery root label.
- * @returns {Promise<null | { name: string, description: string, whenToUse: string, path: string, source: string, score: number }>}
- *   the skill metadata, or null when unreadable or unnamed.
- */
-async function readSkill(file, source) {
+async function readSkill(file: string, source: string): Promise<RepoSkillInfo | null> {
   try {
     const info = await stat(file)
     if (!info.isFile() || info.size > 512 * 1024) return null
@@ -92,9 +79,11 @@ async function readSkill(file, source) {
     const fallbackName = path.basename(path.dirname(file)) === path.basename(file)
       ? ''
       : path.basename(path.dirname(file))
-    const name = parsed.name !== '' ? parsed.name : (path.extname(file).toLowerCase() === '.md' ? path.basename(file, path.extname(file)) : fallbackName)
+    const name = parsed.name !== ''
+      ? parsed.name
+      : (path.extname(file).toLowerCase() === '.md' ? path.basename(file, path.extname(file)) : fallbackName)
     if (name === '') return null
-    const skill = {
+    const skill: RepoSkillInfo = {
       name,
       description: parsed.description,
       whenToUse: parsed.whenToUse,
@@ -109,14 +98,8 @@ async function readSkill(file, source) {
   }
 }
 
-/**
- * List the local skills a repository offers.
- * @param {string} root - repository root.
- * @returns {Promise<Array<{ name: string, description: string, whenToUse: string, path: string, source: string, score: number }>>}
- *   discovered skills ordered by fix relevance then name.
- */
-export async function scanRepoSkills(root) {
-  const found = []
+export async function scanRepoSkills(root: string): Promise<RepoSkillInfo[]> {
+  const found: Array<RepoSkillInfo | null> = []
   for (const rootDefinition of SKILL_ROOTS) {
     const directory = path.join(root, rootDefinition.relative)
     let entries
@@ -133,9 +116,9 @@ export async function scanRepoSkills(root) {
       }
     }
   }
-  const seen = new Set()
+  const seen = new Set<string>()
   return found
-    .filter(skill => skill !== null && skill !== undefined)
+    .filter((skill): skill is RepoSkillInfo => skill !== null && skill !== undefined)
     .filter(skill => {
       if (seen.has(skill.name)) return false
       seen.add(skill.name)
@@ -144,15 +127,7 @@ export async function scanRepoSkills(root) {
     .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name, 'en'))
 }
 
-/**
- * Read a selected skill's instruction body, bounded for prompt injection.
- * @param {string} root - repository root.
- * @param {string} file - absolute skill file path recorded by `scanRepoSkills`.
- * @param {number} [maxBytes] - byte cap for the injected body.
- * @returns {Promise<null | { name: string, description: string, path: string, body: string, truncated: boolean }>}
- *   the skill content, or null when the path is outside the repository or unreadable.
- */
-export async function readSkillBody(root, file, maxBytes = 48 * 1024) {
+export async function readSkillBody(root: string, file: string, maxBytes = 48 * 1024): Promise<SkillBodyResult | null> {
   const relative = path.relative(path.resolve(root), path.resolve(file))
   if (relative.startsWith('..') || path.isAbsolute(relative)) return null
   try {

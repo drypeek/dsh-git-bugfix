@@ -5,9 +5,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { mkdir, symlink } from 'node:fs/promises'
 
-import { Fixer } from '../lib/fixer.js'
-import { RepoStore } from '../lib/state.js'
-import { readBugList } from '../lib/xlsx.js'
+import { Fixer } from '../dist/lib/fixer.js'
+import { RepoStore } from '../dist/lib/state.js'
+import { readBugList } from '../dist/lib/xlsx.js'
 import { commitAll, makeRepo, run } from './helpers.mjs'
 
 const logger = { warn() {} }

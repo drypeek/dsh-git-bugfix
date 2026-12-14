@@ -1,18 +1,10 @@
-/**
- * Classify the free-form verification report returned by a fix agent.
- *
- * A report is considered successful only when it contains a positive success
- * signal and no failure signal. Explicit failures take precedence over words
- * such as "passed" in the same report.
- *
- * @param {unknown} text - the child's verification text.
- * @returns {'pass' | 'fail' | 'none' | 'unknown'} the verdict.
- */
-export function verificationVerdict(text) {
+import type { VerificationVerdict } from './types.js'
+
+export function verificationVerdict(text: unknown): VerificationVerdict {
   const value = String(text ?? '').trim()
   if (value === '' || /^(未验证|无|not\s+run|not\s+tested|n\/a)$/i.test(value)) return 'none'
 
-  // Strip zero counters as complete tokens. A zero must never match the tail of 10.
+  // Strip zero counters as complete tokens so "0 errors" never matches "10 errors".
   const report = value.toLowerCase()
     .replace(/(?:没有|无|未发现|未检测到)\s*(?:任何)?\s*(?:错误|失败|报错)/g, '')
     .replace(/\b(?:no|without)\s+(?:errors?|failures?)\b/g, '')

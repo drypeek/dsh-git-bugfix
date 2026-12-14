@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { buildFixPrompt, interpretResult, verificationVerdict } from '../lib/fixer.js'
+import { buildFixPrompt, interpretResult, verificationVerdict } from '../dist/lib/fixer.js'
 
 /** A defect shaped like the parsed Excel row. */
 const bug = {

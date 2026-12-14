@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -29,7 +29,7 @@ test('the browser half registers the view, diff tab, dictionaries, and styles', 
       load: entry => { loaded = entry },
     },
   }
-  await import(pathToFileURL(join(root, 'client.js')).href)
+  await import(pathToFileURL(join(root, 'dist', 'client.js')).href)
   assert.ok(loaded !== null)
   assert.equal(loaded.id, 'dsh-git-bugfix')
 
@@ -99,18 +99,31 @@ test('the browser half registers the view, diff tab, dictionaries, and styles', 
   assert.deepEqual([...enKeys].sort(), [...zhKeys].sort())
 })
 
+async function collectTsFiles(dir) {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const files = []
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) files.push(...await collectTsFiles(full))
+    else if (entry.isFile() && entry.name.endsWith('.ts')) files.push(full)
+  }
+  return files
+}
+
 test('every literal locale key used by the browser half exists', async () => {
-  const source = await readFile(join(root, 'client.js'), 'utf8')
+  const clientFiles = await collectTsFiles(join(root, 'src', 'client'))
   const used = new Set()
-  for (const match of source.matchAll(/(?<![\w.])t\('([^'`]+)'\)/g)) used.add(match[1])
-  for (const match of source.matchAll(/text\(t, '([^'`]+)'/g)) used.add(match[1])
-  for (const match of source.matchAll(/t\(`counts\.\$\{/g)) match // dynamic keys covered by counts.* below
+  for (const file of clientFiles) {
+    const source = await readFile(file, 'utf8')
+    for (const match of source.matchAll(/(?<![\w.])t\('([^'`]+)'\)/g)) used.add(match[1])
+    for (const match of source.matchAll(/text\(t, '([^'`]+)'/g)) used.add(match[1])
+  }
   const locale = JSON.parse(await readFile(join(root, 'locale', 'zh.json'), 'utf8'))
-  const dictionarySource = /const zh = \{([\s\S]*?)\n    \}/.exec(source)?.[1] ?? ''
+  const zhSource = await readFile(join(root, 'src', 'client', 'i18n', 'zh.ts'), 'utf8')
+  const dictionarySource = /export const zh = \{([\s\S]*?)\n\} as const/.exec(zhSource)?.[1] ?? ''
   assert.ok(dictionarySource !== '')
   const zhKeys = new Set([...dictionarySource.matchAll(/'([a-zA-Z][\w.-]+)':/g)].map(match => match[1]))
   for (const key of used) assert.ok(zhKeys.has(key), `missing locale key: ${key}`)
-  // Dynamic count labels are composed from the status table.
   for (const status of ['idle', 'running', 'question', 'done', 'applied', 'merged', 'pending', 'conflict', 'failed', 'stopped']) {
     assert.ok(zhKeys.has(`counts.${status}`), `missing counts.${status}`)
   }

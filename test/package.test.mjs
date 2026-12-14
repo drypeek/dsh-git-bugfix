@@ -30,7 +30,9 @@ test('the bundle manifest is complete for local install and npm packing', async 
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-conversation'))
   assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar-right'))
-  for (const required of ['index.js', 'client.js', 'lib', 'docs', 'icon.svg', 'cordis.patch.yml']) {
+  assert.equal(pkg.exports['.'], './dist/index.js')
+  assert.equal(pkg.exports['./client'], './dist/client.js')
+  for (const required of ['dist', 'docs', 'icon.svg', 'cordis.patch.yml']) {
     assert.ok(pkg.files.includes(required), `files must include ${required}`)
   }
   for (const exported of ['./locale/*.json', './icon']) assert.ok(exported in pkg.exports)

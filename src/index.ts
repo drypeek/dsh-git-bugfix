@@ -1,31 +1,12 @@
-/**
- * dsh-git-bugfix — Host half.
- *
- * Registers the authenticated `/api/dsh-git-bugfix/*` routes on the Web connection and
- * owns the per-repository defect-fix state. The browser half registers the
- * 「bug修改」 conversation view and the right-sidebar file comparison tab.
- *
- * Git remains local-only: fixes run in dedicated local worktrees on local
- * `bugfix/*` branches, and applying a fix to the user's branch is a local
- * cherry-pick. No route touches a remote.
- */
-
 import { Fixer, FixerError } from './lib/fixer.js'
 import { RepoStore } from './lib/state.js'
+import type { CordisContext, RequestFacts } from './lib/types.js'
 
-/** The Host services this plugin requires; the browser surface provides them. */
-export const inject = ['connection']
+export const inject = ['connection'] as const
 
-/** Largest request body the import route accepts, in bytes. */
 const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 
-/**
- * Wrap one value as a JSON response.
- * @param {unknown} value - JSON-safe payload.
- * @param {number} [status] - HTTP status.
- * @returns {Response} the response.
- */
-function jsonResponse(value, status = 200) {
+function jsonResponse(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,
     headers: {
@@ -35,35 +16,29 @@ function jsonResponse(value, status = 200) {
   })
 }
 
-/**
- * Extract session facts from query parameters and a JSON body.
- * @param {URLSearchParams} params - query parameters.
- * @param {object} body - parsed JSON body, when any.
- * @returns {{ sessionId: string, cwd: string }} request facts.
- */
-function requestFacts(params, body) {
+function requestFacts(params: URLSearchParams, body: Record<string, unknown> | null): RequestFacts {
   const source = body !== null && typeof body === 'object' ? body : {}
   const sessionId = typeof source.sessionId === 'string' ? source.sessionId : (params.get('sessionId') ?? '')
   const cwd = typeof source.cwd === 'string' ? source.cwd : (params.get('cwd') ?? '')
   return { sessionId, cwd }
 }
 
-/**
- * Host plugin entry: construct the store and fixer, then register the routes.
- * @param {object} ctx - Host Cordis context.
- */
-export function apply(ctx) {
+export function apply(ctx: CordisContext): void {
   const store = new RepoStore({ ctx, logger: ctx.logger })
   const fixer = new Fixer({ ctx, store })
 
-  /**
-   * Register one bounded JSON route.
-   * @param {string} path - exact route path.
-   * @param {'GET' | 'POST'} method - HTTP method.
-   * @param {'json' | 'bytes' | 'none'} bodyMode - request body handling.
-   * @param {(context: { request: Request, params: URLSearchParams, body: any, bytes: Buffer | undefined, facts: { sessionId: string, cwd: string } }) => Promise<object>} handler - route body.
-   */
-  const route = (path, method, bodyMode, handler) => {
+  const route = (
+    path: string,
+    method: 'GET' | 'POST',
+    bodyMode: 'json' | 'bytes' | 'none',
+    handler: (context: {
+      request: Request
+      params: URLSearchParams
+      body: any
+      bytes: Buffer | undefined
+      facts: RequestFacts
+    }) => Promise<unknown>,
+  ) => {
     ctx.effect(() => ctx.connection.fetch.register({
       path,
       methods: [method],
@@ -72,8 +47,8 @@ export function apply(ctx) {
         try {
           const url = new URL(request.url)
           const params = url.searchParams
-          let body = null
-          let bytes
+          let body: any = null
+          let bytes: Buffer | undefined
           if (method !== 'GET') {
             const buffer = Buffer.from(await request.arrayBuffer())
             if (buffer.length > MAX_IMPORT_BYTES) {
@@ -293,7 +268,7 @@ export function apply(ctx) {
         const file = url.searchParams.get('path') ?? ''
         if (file === '') return jsonResponse({ ok: false, code: 'missing-argument', error: '缺少附件路径' }, 400)
         const { bytes, mime } = await fixer.readAttachment(facts, file)
-        return new Response(bytes, {
+        return new Response(new Uint8Array(bytes), {
           status: 200,
           headers: { 'content-type': mime, 'cache-control': 'no-store' },
         })

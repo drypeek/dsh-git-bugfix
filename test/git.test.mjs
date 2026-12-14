@@ -21,7 +21,7 @@ import {
   removeWorktree,
   resolveRepo,
   worktreeStatus,
-} from '../lib/git.js'
+} from '../dist/lib/git.js'
 import { commitAll, makeRepo, run } from './helpers.mjs'
 
 test('creating an existing fix branch preserves its worktree changes', async () => {

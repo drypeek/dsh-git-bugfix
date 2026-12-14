@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { readBugList, readWorkbookRows, mapHeader } from '../lib/xlsx.js'
+import { readBugList, readWorkbookRows, mapHeader } from '../dist/lib/xlsx.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 

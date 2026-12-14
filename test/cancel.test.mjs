@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { Fixer, FixerError } from '../lib/fixer.js'
-import { RepoStore } from '../lib/state.js'
+import { Fixer, FixerError } from '../dist/lib/fixer.js'
+import { RepoStore } from '../dist/lib/state.js'
 import { makeRepo } from './helpers.mjs'
 
 const logger = { warn() {} }

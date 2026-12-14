@@ -2,7 +2,7 @@ import { realpath, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 
 /** Resolve a plugin-owned path and reject traversal and symlink escapes. */
-export async function resolvePluginPath(root, target, area = '') {
+export async function resolvePluginPath(root: string, target: string, area = ''): Promise<string> {
   const repository = path.resolve(root)
   const base = path.join(repository, '.dsh-git-bugfix', area)
   const resolved = path.resolve(repository, target)
@@ -19,20 +19,20 @@ export async function resolvePluginPath(root, target, area = '') {
       if (path.relative(expected, canonical) !== '') throw new Error('插件路径包含符号链接重定向')
       return resolved
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       existing = path.dirname(existing)
     }
   }
 }
 
-/** Remove one recorded image, then remove its directory only when empty. */
-export async function removeAttachment(root, file) {
+export async function removeAttachment(root: string, file: string): Promise<void> {
   const target = await resolvePluginPath(root, file, 'attachments')
   await rm(target, { force: true })
   const directory = path.dirname(target)
   if (directory !== path.resolve(root, '.dsh-git-bugfix', 'attachments')) {
     await rmdir(directory).catch(error => {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error
     })
   }
 }
