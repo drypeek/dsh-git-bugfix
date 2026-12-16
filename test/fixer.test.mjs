@@ -406,3 +406,39 @@ test('verification evidence rejects contradictions and empty test runs', () => {
   assert.equal(interpretResult({ structured: { status: 'fixed' } }).status, 'failed')
   assert.equal(interpretResult({ stopReason: 'completed', output: [{type:'text',text:'{"status":["fixed"]}'}] }).status, 'failed')
 })
+
+test('verificationVerdict accepts partial check counts, prioritizes failures, and ignores decimal timings', () => {
+  assert.equal(verificationVerdict('编译通过', [{ command: 'dotnet build', exitCode: 0 }]), 'pass')
+  assert.equal(verificationVerdict('测试通过', [{ command: 'npm test', exitCode: 0, passed: 5, failed: 0 }]), 'pass')
+  assert.equal(verificationVerdict('未验证', []), 'none')
+  assert.equal(verificationVerdict('通过', [{ command: ' ', exitCode: 0 }, { command: 'npm test', exitCode: 1 }]), 'fail')
+  assert.equal(verificationVerdict('构建成功 0.8s'), 'pass')
+  assert.equal(verificationVerdict('编译通过: 0.42s'), 'pass')
+})
+
+test('interpretResult ignores trailing non-fix status JSON and roundFixes formats FileChange paths', () => {
+  const output = '```json\n{"status":"fixed","summary":"ok","detail":"done"}\n```\n接口返回：\n{"status": 200, "ok": true}'
+  const parsed = interpretResult({ stopReason: 'completed', output: [{ type: 'text', text: output }] })
+  assert.equal(parsed.status, 'done')
+  assert.equal(parsed.summary, 'ok')
+
+  const prompt = buildFixPrompt({
+    bug: { id: '20', key: 'row-20', title: '当前问题', analysis: '', note: '', url: '', attachmentDir: '', registeredAt: '', fix: { status: 'idle', attachments: [], guidance: [] } },
+    record: {
+      bugs: [{
+        id: '19',
+        key: 'row-19',
+        title: '上一个问题',
+        fix: { status: 'done', summary: 'fixed', cause: 'c', change: 'g', files: [{ path: 'src/app/Demo.cs', added: 2, deleted: 1 }] },
+      }],
+    },
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-20',
+    branch: 'bugfix/bug-20',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: false,
+  })
+  assert.match(prompt, /文件:Demo\.cs/)
+  assert.doesNotMatch(prompt, /\[object Object\]/)
+})

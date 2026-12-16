@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
@@ -113,6 +113,8 @@ export async function resetBugToIdle(record: any, bug: any): Promise<void> {
     baseBranch: '',
     baseSha: '',
     commitSha: '',
+    appliedCommitSha: '',
+    appliedWithoutCommit: false,
     cause: '',
     change: '',
     summary: '',
@@ -130,6 +132,7 @@ export async function resetBugToIdle(record: any, bug: any): Promise<void> {
     pausedAt: 0,
     appliedAt: 0,
     mergedAt: 0,
+    discardedAt: 0,
     appliedBy: '',
   }
 }
@@ -170,9 +173,9 @@ export async function runRetryCleanup(record: any): Promise<void> {
 
 export function openCleanupDirectory(root: string, targetPath: string): { ok: true; opened: string } {
   const stateRoot = path.resolve(root, STATE_DIR)
-  const requested = typeof targetPath === 'string' && targetPath.trim() !== '' ? path.resolve(targetPath) : stateRoot
+  const requested = typeof targetPath === 'string' && targetPath.trim() !== '' ? path.resolve(root, targetPath) : stateRoot
   const rel = path.relative(stateRoot, requested)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
     throw new FixerError('invalid-path', '只能打开当前仓库 .dsh-git-bugfix 内的目录')
   }
   let dirToOpen = requested.startsWith(path.join(stateRoot, 'attachments') + path.sep) ? path.dirname(requested) : requested
@@ -181,7 +184,26 @@ export function openCleanupDirectory(root: string, targetPath: string): { ok: tr
     if (parent === dirToOpen) break
     dirToOpen = parent
   }
-  if (!existsSync(dirToOpen)) dirToOpen = root
+  if (!existsSync(dirToOpen)) {
+    dirToOpen = root
+  } else {
+    try {
+      if (existsSync(stateRoot)) {
+        const canonicalStateRoot = realpathSync(stateRoot)
+        const canonicalDir = realpathSync(dirToOpen)
+        const canonicalRel = path.relative(canonicalStateRoot, canonicalDir)
+        if (canonicalRel === '..' || canonicalRel.startsWith('..' + path.sep) || path.isAbsolute(canonicalRel)) {
+          throw new FixerError('invalid-path', '只能打开当前仓库 .dsh-git-bugfix 内的目录')
+        }
+      }
+      if (!statSync(dirToOpen).isDirectory()) {
+        dirToOpen = path.dirname(dirToOpen)
+      }
+    } catch (error) {
+      if (error instanceof FixerError) throw error
+      throw new FixerError('invalid-path', '只能打开当前仓库 .dsh-git-bugfix 内的目录')
+    }
+  }
   const cmd = process.platform === 'win32' ? 'explorer.exe' : (process.platform === 'darwin' ? 'open' : 'xdg-open')
   const child = spawn(cmd, [dirToOpen], { detached: true, stdio: 'ignore' })
   child.unref()

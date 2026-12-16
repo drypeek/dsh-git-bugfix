@@ -41,7 +41,7 @@ export function readWorkbookRows(input: Buffer | Uint8Array): {
 }
 
 function normalizeHeader(value: string): string {
-  return String(value).replace(/[\s\u3000]+/g, '').replace(/[：:]+$/, '')
+  return String(value).replace(/[\s\u3000]+/g, '').replace(/[：:]+$/, '').toLowerCase()
 }
 
 export function mapHeader(header: string[]): Record<string, number> {

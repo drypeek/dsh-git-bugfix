@@ -135,6 +135,7 @@ export function withTimeout<T>(
       reject(new FixerError('fix-aborted', '修复已被停止'))
     }
     if (signal.aborted) {
+      promise.catch(() => {})
       abort()
       return
     }

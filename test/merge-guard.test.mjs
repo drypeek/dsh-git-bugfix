@@ -72,13 +72,21 @@ test('conflict preview only reads current conflict files and is size bounded', a
   }
 })
 
-test('conflict preview rejects a symlinked conflict path', async () => {
+test('conflict preview rejects a symlinked conflict path', async t => {
   const repo = await makeConflict('merge-preview-symlink')
   try {
     const outside = repo.path + '-outside.txt'
     const link = join(repo.path, 'linked.txt')
     await writeFile(outside, 'outside\n', 'utf8')
-    await symlink(outside, link)
+    try {
+      await symlink(outside, link)
+    } catch (error) {
+      if (error && (error.code === 'EPERM' || error.code === 'EACCES')) {
+        t.skip('symlinks require elevated permission on this platform')
+        return
+      }
+      throw error
+    }
     assert.equal((await lstat(link)).isSymbolicLink(), true)
     const record = mergeRecord(repo, ['linked.txt'])
     await assert.rejects(

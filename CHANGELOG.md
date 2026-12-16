@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- **Modular TypeScript Architecture**: Migrated host (`src/index.ts`, `src/lib/*`) and browser UI (`src/client/*`) to strict modular TypeScript compiled to `dist/index.js` and `dist/client.js`, with automated `npm run verify:package` tarball load verification in CI and release workflows.
+- **Safety, Concurrency & Merge Hardening**: Added operation-level admission guards (`withOperation`), AI conflict resolution index/worktree snapshot validation (`indexGuard` / `originalConflicts`), explicit `confirmCleanup` confirmation before integration discards unapplied fixes, and frontend polling scope/generation isolation with backoff.
+- **Bug Fixes**: Fixed `verificationVerdict` partial `verificationChecks` and decimal timing handling, `extractStructuredFromText` fallback filtering, `reconcileMerge` recovery on broken merge directories, `continueFix` commit preservation and branch safety on `applied` defects, `resetBugToIdle` field completeness, `rebuildBrief` empty-list no-op guard, and `integrateCleanupConfirm` banner state cleanup.
+
 ## 0.4.2
 
 - **Follow-up Re-fix Context & Branch Reuse**: Preserve the previous round's unified diff (`<previous_diff>`) and add a diff self-check instruction when continuing with user feedback; when following up on an `applied` fix, withdraw from the integration branch while preserving and re-attaching the original defect branch in a new worktree directory (falling back to a fresh branch if unavailable).

@@ -313,10 +313,14 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
     }, [ctx, cwd, sessionId, setActionError])
 
     useEffect(() => {
+      previousBatchRunning.current = null
+    }, [sessionId, cwd])
+
+    useEffect(() => {
       setIntegrateCleanupConfirm(false)
       setResetIntegrationConfirm(false)
       setClearConfirm(false)
-    }, [sessionId, cwd, integration?.branch, cleanupBeforeIntegrate])
+    }, [sessionId, cwd, integration?.branch, cleanupBeforeIntegrate, canIntegrate])
 
     const onIntegrate = useCallback(async () => {
       if (cleanupBeforeIntegrate > 0 && !integrateCleanupConfirm) {
@@ -429,7 +433,10 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
         onSave: saveSettings,
         onCancel: ready ? () => setSettingsOpen(false) : undefined,
         onRescan: () => { void call(API.rescan, {}, t('notice.rescanned')) },
-        onRefreshBrief: () => { void call(API.briefRefresh, {}, t('notice.briefRefreshed')) },
+        onRefreshBrief: () => {
+          if (bugs.length === 0) return
+          void call(API.briefRefresh, {}, t('notice.briefRefreshed'))
+        },
         incomplete: ready === false,
       }),
       textImportOpen && data !== null && h(TextImportPanel, {
@@ -482,7 +489,7 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
               }, t('integration.resetCancel')),
             ),
           ),
-          integrationActive && integrateCleanupConfirm && h('div', { className: 'bf-muted bf-integration-hint' }, text(t, 'integration.cleanupWarning', { count: cleanupBeforeIntegrate })),
+          canIntegrate && integrateCleanupConfirm && h('div', { className: 'bf-muted bf-integration-hint' }, text(t, 'integration.cleanupWarning', { count: cleanupBeforeIntegrate })),
           integrationActive && resetIntegrationConfirm && h('div', { className: 'bf-muted bf-integration-hint' }, t('integration.resetHint')),
         )
         : h('div', { className: 'bf-muted bf-integration-hint' }, t('integration.none')),

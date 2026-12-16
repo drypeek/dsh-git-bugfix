@@ -34,6 +34,9 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Verify packed install
+        run: npm run verify:package
+
       - name: Verify release tag matches package version
         if: github.event_name == 'release'
         run: |

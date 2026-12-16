@@ -32,10 +32,11 @@ test('decodes inline XML entities in cell text', async () => {
 })
 
 test('maps the header aliases case-insensitively', () => {
-  const indexes = mapHeader(['bug序号', '缺陷概述', '登记时间'])
+  const indexes = mapHeader(['BUG序号', 'Title', 'AttachmentDir', '登记时间'])
   assert.equal(indexes.id, 0)
   assert.equal(indexes.title, 1)
-  assert.equal(indexes.registeredAt, 2)
+  assert.equal(indexes.attachmentDir, 2)
+  assert.equal(indexes.registeredAt, 3)
 })
 
 test('rejects bytes that are not an xlsx package', () => {

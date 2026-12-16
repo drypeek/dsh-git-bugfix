@@ -32,7 +32,7 @@ import { sanitizePromptBlock } from '../prompts.js'
 import { STATE_DIR, snapshot } from '../state.js'
 import type { RequestFacts } from '../types.js'
 import { cleanupBugAttachments } from './attachments.js'
-import { resetBugToIdle, safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
+import { recordCleanupWarning, resetBugToIdle, safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
 import {
   type FixerHost,
   hasActiveFixes,
@@ -84,7 +84,15 @@ export async function reconcileMerge(host: FixerHost, record: any): Promise<void
   if (record.merge === null) return
   const merge = record.merge
   const expected = merge.kind === 'integration-merge' ? 'merge' : 'cherry-pick'
-  if (!existsSync(merge.dir) || await pendingOperation(merge.dir) !== expected) {
+  let activeOp = ''
+  if (existsSync(merge.dir)) {
+    try {
+      activeOp = await pendingOperation(merge.dir)
+    } catch {
+      activeOp = ''
+    }
+  }
+  if (!existsSync(merge.dir) || activeOp !== expected) {
     if (merge.kind === 'fix-apply') {
       const bug = record.bugs.find((candidate: any) => candidate.key === merge.key)
       if (bug !== undefined && bug.fix.status === 'conflict') {
@@ -330,7 +338,15 @@ export async function finalizeIntegrationMerge(host: FixerHost, record: any, mer
       bug.fix.branch = ''
     }
   }
-  if (merge.temp && existsSync(merge.dir)) await removeWorktree(record.root, merge.dir)
+  if (merge.temp && existsSync(merge.dir)) {
+    const removed = await removeWorktree(record.root, merge.dir).catch(error => ({
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    }))
+    if (!removed.ok) {
+      recordCleanupWarning(record, { path: merge.dir, reason: removed.message || '清理临时合并工作区失败' })
+    }
+  }
   record.merge = null
   record.repoBrief = null
   await host.store.refreshBranches(record).catch(() => {})
@@ -403,7 +419,7 @@ export async function integrateBranch(ctx: IntegrationContext, record: any): Pro
     if (temp) await removeWorktree(record.root, dir).catch(() => {})
     throw new FixerError('integrate-failed', `合并 bug-fix 分支失败：${merged.message}`)
   } catch (error) {
-    if (!(error instanceof FixerError) && temp) await removeWorktree(record.root, dir).catch(() => {})
+    if (temp && record.merge === null) await removeWorktree(record.root, dir).catch(() => {})
     throw error
   }
 }
@@ -460,7 +476,15 @@ export async function abortMergeRecord(ctx: IntegrationContext, record: any): Pr
     ? await abortMergeIn(merge.dir)
     : await abortCherryPickIn(merge.dir)
   if (!aborted.ok) throw new FixerError('abort-failed', aborted.message)
-  if (merge.temp && existsSync(merge.dir)) await removeWorktree(record.root, merge.dir).catch(() => {})
+  if (merge.temp && existsSync(merge.dir)) {
+    const removed = await removeWorktree(record.root, merge.dir).catch(error => ({
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    }))
+    if (!removed.ok) {
+      recordCleanupWarning(record, { path: merge.dir, reason: removed.message || '清理临时合并工作区失败' })
+    }
+  }
   if (merge.kind === 'fix-apply') {
     const bug = record.bugs.find((candidate: any) => candidate.key === merge.key)
     if (bug !== undefined && bug.fix.status === 'conflict') {
@@ -485,7 +509,7 @@ async function readConflictContents(merge: { dir: string; files: string[] }, fil
   const mergeDir = path.resolve(merge.dir)
   const target = path.resolve(mergeDir, file)
   const relative = path.relative(mergeDir, target)
-  if (relative.startsWith('..') || path.isAbsolute(relative) || relative === '') {
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) || relative === '') {
     throw new FixerError('invalid-path', '文件路径不在冲突处理目录内')
   }
   const normalizedRelative = relative.split(path.sep).join('/')
@@ -503,7 +527,7 @@ async function readConflictContents(merge: { dir: string; files: string[] }, fil
     const canonicalRoot = await realpath(mergeDir)
     const canonicalTarget = await realpath(target)
     const canonicalRelative = path.relative(canonicalRoot, canonicalTarget)
-    if (canonicalRelative.startsWith('..') || path.isAbsolute(canonicalRelative)) {
+    if (canonicalRelative === '..' || canonicalRelative.startsWith('..' + path.sep) || path.isAbsolute(canonicalRelative)) {
       throw new FixerError('invalid-path', '冲突文件路径包含符号链接越界')
     }
   } catch (error) {
@@ -624,6 +648,12 @@ export async function runResolveMergeWithAi(
     for (const file of new Set([...beforeWorkspace.index.keys(), ...current.index.keys()])) {
       if (!conflictPaths.has(file) && beforeWorkspace.index.get(file) !== current.index.get(file)) paths.add(file)
     }
+    for (const file of current.unstaged) {
+      if (!conflictPaths.has(file) && !beforeWorkspace.unstaged.has(file)) paths.add(file)
+    }
+    for (const file of beforeWorkspace.untracked) {
+      if (!conflictPaths.has(file) && !current.untracked.has(file) && !current.index.has(file)) paths.add(file)
+    }
     return [...paths].sort()
   }
   record.runtime.mergeAi = operation
@@ -660,8 +690,6 @@ export async function runResolveMergeWithAi(
     ensureAiActive()
     const facts = interpretResult(result)
     if (facts.status !== 'done') {
-      const remaining = await conflictedFiles(merge.dir).catch(() => merge.files)
-      if (remaining.length > 0) merge.files = remaining
       await ctx.host.store.save(record)
       return {
         state: snapshot(record),
@@ -696,7 +724,6 @@ export async function runResolveMergeWithAi(
       }
     }
     if (stillMarked.length > 0) {
-      merge.files = stillMarked
       await ctx.host.store.save(record)
       return {
         state: snapshot(record),

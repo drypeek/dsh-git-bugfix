@@ -57,7 +57,11 @@ function formatRoundFixes(record: any, currentBugKey: string): { text: string; c
       ? [cause !== '' ? `因:${cause}` : '', change !== '' ? `改:${change}` : ''].filter(Boolean).join('；')
       : summary
     const rawFiles = Array.isArray(b.fix?.files) ? b.fix.files : []
-    const shownFiles = rawFiles.slice(0, 4).map((f: unknown) => path.basename(String(f)))
+    const shownFiles = rawFiles
+      .slice(0, 4)
+      .map((f: unknown) => (typeof f === 'string' ? f : (f !== null && typeof f === 'object' && 'path' in f && typeof (f as { path: unknown }).path === 'string' ? (f as { path: string }).path : '')))
+      .filter(Boolean)
+      .map((f: string) => path.basename(f))
     const fileNote = shownFiles.length > 0
       ? `文件:${shownFiles.join(',')}${rawFiles.length > 4 ? `等${rawFiles.length}个` : ''}`
       : ''
@@ -247,7 +251,7 @@ export function buildFixPrompt({
   if (!useStructuredTool) {
     lines.push('')
     lines.push('```json')
-    lines.push('{"status":"fixed","cause":"...","change":"...","summary":"...","detail":"...","files":[],"verification":"未验证"}')
+    lines.push('{"status":"fixed","cause":"...","change":"...","summary":"...","detail":"...","files":[],"verification":"未验证","verificationChecks":[]}')
     lines.push('```')
   }
   return lines.join('\n')

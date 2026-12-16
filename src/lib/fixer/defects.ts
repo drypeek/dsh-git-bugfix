@@ -142,6 +142,9 @@ export async function updateRepoSettings(host: FixerHost, record: any, change: R
   if (record.batch.running || hasActiveFixes(record)) {
     throw new FixerError('fix-running', '修复任务进行中，暂时不能修改设置；请等待完成或先停止')
   }
+  if (record.merge !== null) {
+    throw new FixerError('merge-pending', '当前有合并冲突待处理，请先继续或中止后再修改设置')
+  }
   await host.store.refreshBranches(record)
   if (change.baseBranch !== undefined) {
     const requested = typeof change.baseBranch === 'string' ? change.baseBranch : ''

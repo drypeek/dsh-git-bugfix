@@ -30,6 +30,7 @@ const envelope = [
   'window.__ModuleLoader__.load({',
   "  id: 'dsh-git-bugfix',",
   '  factory(require) {',
+  "    'use strict';",
   '    const module = { exports: {} };',
   '    const exports = module.exports;',
   bundled.trimEnd(),

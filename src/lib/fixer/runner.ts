@@ -133,9 +133,9 @@ export async function startSingleFix(
   runtimeWaiters(record).set(key, reservation)
   try {
     await ctx.requireReady(record)
-    if (record.settings.verify !== true && options.verify === true) record.settings.verify = true
-    if (record.settings.verify === true && options.verify === false) record.settings.verify = false
+    if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
     if (bug.fix.status === 'discarded') await resetAttempt(record, bug)
+    if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
     void runSingle(ctx, record, bug, sessionId, { fresh: true }, reservation).catch(error => {
       ctx.host.logger?.warn?.(`[dsh-git-bugfix] 修复任务启动失败：${String(error)}`)
     })
@@ -162,12 +162,12 @@ export async function continueDefectFix(
   if (rawGuidance.length > 4000) throw new FixerError('guidance-too-long', '补充说明不能超过 4000 个字符')
   const effectiveGuidance = rawGuidance.trim() !== '' ? rawGuidance.trim() : '请查看新补充的参考截图并继续修复'
   await ctx.requireReady(record)
-  if (hasImages) await saveBugImages(record.root, bug, images)
   const activeEntry = record.runtime.active.get(key)
   if (activeEntry !== undefined) {
     if (bug.fix.worktree === '' || !existsSync(bug.fix.worktree)) {
       throw new FixerError('worktree-missing', '该缺陷的修复工作区尚未就绪，请稍候再试')
     }
+    if (hasImages) await saveBugImages(record.root, bug, images)
     bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
     activeEntry.nextGuidance = effectiveGuidance
     await ctx.host.store.save(record)
@@ -182,6 +182,23 @@ export async function continueDefectFix(
   const waiterEntry = runtimeWaiters(record).get(key)
   if (waiterEntry !== undefined) throw new FixerError('already-running', '这个缺陷正在排队准备继续修复，请稍候或先停止')
   if (activeAndWaitingCount(record) >= MAX_ACTIVE_FIXES) throw new FixerError('too-many-active', `同时修复的缺陷不能超过 ${MAX_ACTIVE_FIXES} 个`)
+  const canFollowUp = bug.fix.status === 'applied'
+    || bug.fix.status === 'question'
+    || bug.fix.status === 'done'
+    || bug.fix.status === 'pending'
+    || bug.fix.status === 'stopped'
+    || bug.fix.status === 'failed'
+  if (!canFollowUp) throw new FixerError('not-paused', '这个缺陷当前不能补充意见继续修复，请使用「重新修复」')
+  const hasLiveWorktree = bug.fix.worktree !== '' && existsSync(bug.fix.worktree)
+  if (bug.fix.status === 'question' && !hasLiveWorktree) {
+    throw new FixerError('worktree-missing', '该缺陷的修复工作区已不存在，请使用「重新修复」')
+  }
+  if (bug.fix.status === 'applied') {
+    await assertFollowUpBranch(record, bug.fix.branch, bug.fix.commitSha)
+  } else if (hasLiveWorktree) {
+    await assertFixTarget(record, bug)
+  }
+  if (hasImages) await saveBugImages(record.root, bug, images)
 
   const reservation = {
     controller: new AbortController(),
@@ -225,13 +242,15 @@ export async function continueDefectFix(
         await rewindFollowUpBranch(record, candidate, preservedBranch, preservedCommitSha, preservedBaseSha)
       } catch (error) {
         if (!withdrawn) {
-          await removePreparedWorktreeSafely(record, candidate, preservedBranch)
+          // Do not record preservedBranch here: it still belongs to the applied defect.
+          await removePreparedWorktreeSafely(record, candidate, '')
           await ctx.host.store.save(record).catch(() => {})
           throw error
         }
         // The applied fix has already been withdrawn, so preserve the checked
-        // out branch and surface a retryable failure instead of deleting it.
+        // out branch and commitSha so a retry still knows to soft-reset it.
         bug.fix.worktree = candidate
+        bug.fix.commitSha = preservedCommitSha
         bug.fix.status = 'failed'
         bug.fix.error = error instanceof Error ? error.message : String(error)
         bug.fix.detail = bug.fix.error
@@ -311,7 +330,9 @@ export async function retryDefectFix(ctx: RunnerContext, record: any, sessionId:
   runtimeWaiters(record).set(key, reservation)
   try {
     await ctx.requireReady(record)
+    if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
     await resetAttempt(record, bug)
+    if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
     bug.fix = {
       ...bug.fix,
       status: 'idle',
@@ -548,6 +569,7 @@ export async function runFix(
     diagnoseMode: record.settings.diagnoseMode,
     useStructuredTool: isSpawn,
   })
+  if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
   const label = `缺陷 ${bug.id !== '' ? `#${bug.id}` : bug.key} 修复`
   const activation = await subagents.startActivation(buildActivationSpec({
     provider,
@@ -560,13 +582,13 @@ export async function runFix(
     outputSchema: OUTPUT_SCHEMA,
   }))
   entry.activation = activation
-  bug.fix.childSessionId = activation.childId
-  bug.fix.childName = activation.name
+  bug.fix.childSessionId = activation.childId ?? ''
+  bug.fix.childName = activation.name ?? ''
   await ctx.host.store.save(record)
 
   let result: any
   try {
-    result = await withTimeout(activation.result, FIX_TIMEOUT_MS, () => { void activation.dispose() }, signal)
+    result = await withTimeout(activation.result, FIX_TIMEOUT_MS, () => { void activation.dispose().catch(() => {}) }, signal)
   } finally {
     try {
       await activation.dispose()

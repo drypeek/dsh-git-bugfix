@@ -102,7 +102,9 @@ export class Fixer implements FixerHost {
 
   async rebuildBrief(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
+    if (record.bugs.length === 0) return snapshot(record)
     return withOperation(record, null, async () => {
+      if (record.bugs.length === 0) return snapshot(record)
       if (record.batch.running || hasActiveFixes(record)) {
         throw new FixerError('fix-running', '还有缺陷正在修复中，请等待完成或停止后再刷新项目简报')
       }
@@ -139,7 +141,7 @@ export class Fixer implements FixerHost {
 
   reconcileMerge(record: RepoRecord): Promise<void> {
     if (!record.merge || repositoryBusy(record)) return Promise.resolve()
-    return withOperation(record, null, () => reconcileMerge(this, record))
+    return reconcileMerge(this, record)
   }
 
   modelInfo(sessionId: string): Promise<{ provider: string; model: string; reasoningEffort: string | null; live: boolean } | null> {
@@ -340,6 +342,9 @@ export class Fixer implements FixerHost {
     const record = await this.recordFor(request)
     return withOperation(record, null, async () => {
       if (!record.merge && record.integration?.status === 'active' && !hasActiveFixes(record) && !record.batch.running) {
+        if (!record.bugs.some(bug => bug.fix.status === 'applied')) {
+          throw new FixerError('no-applied', '没有本轮已合入的修复')
+        }
         const discarded = record.bugs.filter(bug =>
           !['idle', 'merged', 'resolved', 'applied'].includes(bug.fix.status))
         if (discarded.length && options.confirmCleanup !== true) {
@@ -352,11 +357,17 @@ export class Fixer implements FixerHost {
 
   async continueMerge(request: RequestFacts, internalAiOperation?: unknown): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
+    if (internalAiOperation === undefined && record.merge?.aiResolving === true) {
+      throw new FixerError('ai-resolving', 'AI 正在解决冲突，请稍候')
+    }
     return withOperation(record, null, () => continueMergeRecord(this.runnerCtx, record, internalAiOperation))
   }
 
   async abortMerge(request: RequestFacts): Promise<RepoSnapshot> {
     const record = await this.recordFor(request)
+    if (record.merge?.aiResolving === true) {
+      throw new FixerError('ai-resolving', 'AI 正在解决冲突，请稍候')
+    }
     return withOperation(record, null, () => abortMergeRecord(this.runnerCtx, record))
   }
 

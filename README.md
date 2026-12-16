@@ -97,7 +97,7 @@ flowchart TD
 从 npm 安装：
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.4.2
+dsh plugin --profile desktop add dsh-git-bugfix@0.5.0
 ```
 
 从本地源码安装：

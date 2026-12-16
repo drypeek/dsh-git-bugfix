@@ -97,7 +97,7 @@ flowchart TD
 Install from npm:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.4.2
+dsh plugin --profile desktop add dsh-git-bugfix@0.5.0
 ```
 
 Merge or abandon the active integration branch before replacing the list. Appending remains available. With verification enabled, only an explicit pass permits automatic commit. Stopping AI conflict resolution leaves edits in place for manual review.

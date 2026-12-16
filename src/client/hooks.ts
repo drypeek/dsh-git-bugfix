@@ -18,6 +18,7 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
   const alive = useRef(true)
   const requestRef = useRef<AbortController | undefined>(undefined)
   const failureCount = useRef(0)
+  const inFlightRef = useRef(0)
   const scopeRef = useRef('')
   const scopeGenerationRef = useRef(0)
   const scopeKey = `${sessionId ?? ''}\u0000${cwd ?? ''}`
@@ -28,6 +29,7 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
 
   useEffect(() => {
     failureCount.current = 0
+    inFlightRef.current = 0
     scopeRef.current = scopeKey
     scopeGenerationRef.current += 1
     requestRef.current?.abort()
@@ -55,9 +57,9 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
     requestRef.current = controller
     try {
       const response = await fetch(`${API.state}?${queryString({ sessionId, cwd })}`, { signal: controller.signal })
-      const data = await response.json()
-      if (!response.ok || data.ok !== true) {
-        throw new Error(typeof data.error === 'string' && data.error !== '' ? data.error : `HTTP ${response.status}`)
+      const data: any = await response.json().catch(() => null)
+      if (!response.ok || data === null || data.ok !== true) {
+        throw new Error(typeof data?.error === 'string' && data.error !== '' ? data.error : `HTTP ${response.status}`)
       }
       if (controller.signal.aborted || !isCurrentScope(requestScope, requestGeneration)) return
       failureCount.current = 0
@@ -112,6 +114,7 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
     if (typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') return undefined
     const requestScope = `${sessionId}\u0000${cwd}`
     const requestGeneration = scopeGenerationRef.current
+    inFlightRef.current += 1
     setBusy(true)
     setActionError('')
     try {
@@ -124,7 +127,10 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
       if (isCurrentScope(requestScope, requestGeneration)) setActionError(error instanceof Error ? error.message : String(error))
       return undefined
     } finally {
-      if (isCurrentScope(requestScope, requestGeneration)) setBusy(false)
+      if (isCurrentScope(requestScope, requestGeneration)) {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1)
+        setBusy(inFlightRef.current > 0)
+      }
     }
   }, [sessionId, cwd, applyState, isCurrentScope])
 
@@ -132,6 +138,7 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
     if (typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '' || file === null || file === undefined) return
     const requestScope = `${sessionId}\u0000${cwd}`
     const requestGeneration = scopeGenerationRef.current
+    inFlightRef.current += 1
     setBusy(true)
     setActionError('')
     try {
@@ -158,7 +165,10 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
     } catch (error) {
       if (isCurrentScope(requestScope, requestGeneration)) setActionError(error instanceof Error ? error.message : String(error))
     } finally {
-      if (isCurrentScope(requestScope, requestGeneration)) setBusy(false)
+      if (isCurrentScope(requestScope, requestGeneration)) {
+        inFlightRef.current = Math.max(0, inFlightRef.current - 1)
+        setBusy(inFlightRef.current > 0)
+      }
     }
   }, [sessionId, cwd, applyState, isCurrentScope, t])
 

@@ -2187,3 +2187,82 @@ test('cleanup respects Git worktree locks and preserves unregistered nonempty di
     await repo.remove()
   }
 })
+
+test('rebuildBrief does nothing when the bug list is empty', async () => {
+  const repo = await makeRepo('empty-rebuild-brief')
+  try {
+    let subagentCalls = 0
+    const { context } = fakeContext({
+      invokeSubagent: async () => {
+        subagentCalls++
+        return {
+          status: 'done',
+          outputText: '不应触发',
+        }
+      },
+    })
+    const { record, fixer } = await prepare({ context, repo })
+    record.repoBrief = {
+      baseBranch: 'main',
+      baseSha: record.head,
+      text: '已存在的上下文',
+      generatedAt: 12345,
+    }
+    const snap = await fixer.rebuildBrief({ sessionId: 'sess-root', cwd: repo.path })
+    assert.equal(subagentCalls, 0)
+    assert.equal(record.repoBrief?.text, '已存在的上下文')
+    assert.equal(snap.repoBrief?.text, '已存在的上下文')
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('reconcileMerge clears broken merge directory and resetBugToIdle populates all FixState fields', async () => {
+  const repo = await makeRepo('broken-reconcile')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    const brokenDir = join(repo.path, '.dsh-git-bugfix', 'apply', 'broken-merge')
+    await mkdir(brokenDir, { recursive: true })
+    record.merge = {
+      kind: 'fix-apply',
+      key: record.bugs[0].key,
+      dir: brokenDir,
+      files: ['src.txt'],
+      branch: 'bugfix/test',
+      mode: 'manual',
+      temp: true,
+      message: '',
+      startedAt: Date.now(),
+    }
+    record.bugs[0].fix.status = 'conflict'
+    await fixer.reconcileMerge(record)
+    assert.equal(record.merge, null)
+    assert.equal(record.bugs[0].fix.status, 'pending')
+
+    await fixer.resetBugToIdle(record, record.bugs[0])
+    assert.equal(record.bugs[0].fix.appliedCommitSha, '')
+    assert.equal(record.bugs[0].fix.appliedWithoutCommit, false)
+    assert.equal(record.bugs[0].fix.discardedAt, 0)
+  } finally {
+    await repo.remove()
+  }
+})
+
+test('integrate reports no-applied before cleanup confirmation when no fix is applied', async () => {
+  const repo = await makeRepo('integrate-no-applied')
+  try {
+    const { context } = fakeContext()
+    const { store, record, fixer } = await prepare({ context, repo })
+    store.importDefects(record, (await fixtureBugs()).slice(0, 1))
+    record.integration = { branch: 'bugfix/20261215-000000', baseBranch: 'main', baseSha: record.head, worktree: repo.path, status: 'active', createdAt: Date.now(), mergedAt: 0 }
+    record.bugs[0].fix.status = 'failed'
+    await assert.rejects(
+      fixer.integrate({ sessionId: 'sess-root', cwd: repo.path }),
+      { code: 'no-applied' },
+    )
+  } finally {
+    await repo.remove()
+  }
+})

@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { RepoSkillInfo } from './types.js'
 
@@ -76,12 +76,10 @@ async function readSkill(file: string, source: string): Promise<RepoSkillInfo | 
     if (!info.isFile() || info.size > 512 * 1024) return null
     const text = await readFile(file, 'utf8')
     const parsed = parseSkillDocument(text)
-    const fallbackName = path.basename(path.dirname(file)) === path.basename(file)
-      ? ''
-      : path.basename(path.dirname(file))
-    const name = parsed.name !== ''
-      ? parsed.name
-      : (path.extname(file).toLowerCase() === '.md' ? path.basename(file, path.extname(file)) : fallbackName)
+    const dirName = path.basename(path.dirname(file))
+    const base = path.basename(file, path.extname(file))
+    const fallbackName = base.toUpperCase() === 'SKILL' && dirName !== '' ? dirName : base
+    const name = parsed.name !== '' ? parsed.name : fallbackName
     if (name === '') return null
     const skill: RepoSkillInfo = {
       name,
@@ -128,10 +126,17 @@ export async function scanRepoSkills(root: string): Promise<RepoSkillInfo[]> {
 }
 
 export async function readSkillBody(root: string, file: string, maxBytes = 48 * 1024): Promise<SkillBodyResult | null> {
-  const relative = path.relative(path.resolve(root), path.resolve(file))
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return null
+  const resolvedRoot = path.resolve(root)
+  const resolvedFile = path.resolve(file)
+  const relative = path.relative(resolvedRoot, resolvedFile)
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null
   try {
-    const text = await readFile(file, 'utf8')
+    const [canonicalRoot, canonicalFile] = await Promise.all([realpath(resolvedRoot), realpath(resolvedFile)])
+    const canonicalRelative = path.relative(canonicalRoot, canonicalFile)
+    if (canonicalRelative === '..' || canonicalRelative.startsWith('..' + path.sep) || path.isAbsolute(canonicalRelative)) return null
+    const info = await stat(canonicalFile)
+    if (!info.isFile() || info.size > 512 * 1024) return null
+    const text = await readFile(canonicalFile, 'utf8')
     const parsed = parseSkillDocument(text)
     const bytes = Buffer.byteLength(parsed.body, 'utf8')
     const body = bytes > maxBytes ? `${parsed.body.slice(0, maxBytes)}\n\n（skill 内容过长，已截断）` : parsed.body

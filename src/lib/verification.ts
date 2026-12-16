@@ -3,14 +3,22 @@ import type { VerificationVerdict } from './types.js'
 export function verificationVerdict(text: unknown, checks?: unknown): VerificationVerdict {
   const report = reportVerdict(text)
   if (report === 'fail' || checks === undefined) return report
-  if (!Array.isArray(checks) || !checks.length) return 'unknown'
+  if (!Array.isArray(checks)) return 'unknown'
+  if (checks.length === 0) return report === 'none' ? 'none' : 'unknown'
+  let sawUnknown = false
   for (const check of checks) {
-    if (!check || typeof check.command !== 'string' || !check.command.trim() || !Number.isSafeInteger(check.exitCode)) return 'unknown'
-    if (check.exitCode !== 0 || check.failed > 0) return 'fail'
-    const counts = [check.passed, check.failed, check.skipped]
-    if (counts.some(n => n !== undefined) &&
-        (!counts.every(n => Number.isSafeInteger(n) && n >= 0) || check.passed === 0)) return 'unknown'
+    if (!check || typeof check.command !== 'string' || !check.command.trim() || !Number.isSafeInteger(check.exitCode)) {
+      sawUnknown = true
+      continue
+    }
+    if (check.exitCode !== 0 || (typeof check.failed === 'number' && check.failed > 0)) return 'fail'
+    const counts = [check.passed, check.failed, check.skipped].filter(n => n !== undefined)
+    if (counts.some(n => !Number.isSafeInteger(n) || n < 0) || check.passed === 0) {
+      sawUnknown = true
+      continue
+    }
   }
+  if (sawUnknown) return 'unknown'
   // Structured evidence can veto a success but cannot override a missing or negative report.
   return report
 }
@@ -33,7 +41,7 @@ function reportVerdict(text: unknown): VerificationVerdict {
   if (/未验证|未执行|未运行|\bnot\s+(?:run|tested|verified)\b/.test(report)) return 'unknown'
   // "0 passed", "Tests passed: 0", and skip-only runs do not demonstrate a
   // successful verification, even though they contain the word "passed".
-  if (/(?:\b0\s*(?:(?:tests?|cases?)\s*)?passed\b|\btests?\s+passed\s*[:=：]\s*0\b|\b(?:pass(?:ed)?|success(?:ful)?)\s*[:=：]\s*0\b|(?:通过|成功)\s*[:=：]?\s*0|(?<!\d)0\s*(?:个\s*)?(?:通过|成功))/.test(report)) return 'unknown'
+  if (/(?:\b0\s*(?:(?:tests?|cases?)\s*)?passed\b|\btests?\s+passed\s*[:=：]\s*0(?!\d)|\b(?:pass(?:ed)?|success(?:ful)?)\s*[:=：]\s*0(?!\d)|(?:通过|成功)\s*[:=：]?\s*0(?![\d.])|(?<!\d)0\s*(?:个\s*)?(?:通过|成功))/.test(report)) return 'unknown'
   if (/通过|成功|\b(?:passed|passing|successful|success|ok)\b/.test(report)) return 'pass'
   return 'unknown'
 }

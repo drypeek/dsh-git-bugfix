@@ -223,7 +223,7 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
           onRefreshBrief !== undefined && h('button', {
             type: 'button',
             className: 'bf-btn',
-            disabled: busy,
+            disabled: busy || (state.bugs ?? []).length === 0,
             onClick: onRefreshBrief,
           }, t('settings.briefRefresh')),
         ),

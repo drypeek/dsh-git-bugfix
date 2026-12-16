@@ -16,7 +16,7 @@ export function looksLikePermissionIssue(text: unknown): boolean {
 export async function resolveParentAgent(ctx: CordisContext, sessionId: string): Promise<any> {
   const agents = ctx.get('agents')
   if (agents === undefined) throw new FixerError('agents-unavailable', '当前部署没有提供 Agent 服务，无法启动修复')
-  const live = agents.get(sessionId)
+  const live = await agents.get(sessionId)
   if (live !== undefined) return live
   const controller = ctx.get('sessionController') as { resolveAgent?: (id: string) => Promise<any> } | undefined
   if (controller !== undefined && typeof controller.resolveAgent === 'function') {
@@ -61,7 +61,7 @@ export async function modelInfo(
 ): Promise<{ provider: string; model: string; reasoningEffort: string | null; live: boolean } | null> {
   try {
     const agents = ctx.get('agents')
-    const agent = agents?.get(sessionId)
+    const agent = await agents?.get(sessionId)
     if (agent !== undefined) {
       const selection = parentModel(ctx, agent)
       if (selection !== undefined) {
@@ -147,7 +147,7 @@ export function extractStructuredFromText(outputText: string): Record<string, un
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     try {
       const parsed = JSON.parse(candidates[i]) as Record<string, unknown>
-      if (isRecord(parsed) && 'status' in parsed) {
+      if (isRecord(parsed) && isFixResultStatus(parsed.status)) {
         return parsed
       }
     } catch {
@@ -210,7 +210,7 @@ export function interpretResult(result: any): InterpretedResult {
   if (result.stopReason !== 'completed') {
     const diagnostic = typeof result.diagnostic === 'string' && result.diagnostic !== '' ? `：${result.diagnostic}` : ''
     const trailing = outputText !== '' ? `\n\n${outputText.slice(0, 4000)}` : ''
-    return failedResult(outputText, `修复未正常结束（${String(result.stopReason)}）${diagnostic}${trailing}`)
+    return failedResult(outputText, `修复未正常结束（${String(result.stopReason ?? 'unknown')}）${diagnostic}${trailing}`)
   }
 
   const hasStructured = result.structured !== undefined && result.structured !== null
@@ -286,7 +286,10 @@ export async function ensureRepoBrief(
     ].join('\n')
     const controller = new AbortController()
     const onAbort = () => controller.abort(signal?.reason)
-    if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
+    if (signal !== undefined) {
+      if (signal.aborted) return null
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
     let activation: any
     try {
       activation = await subagents.startActivation(buildActivationSpec({
@@ -299,7 +302,8 @@ export async function ensureRepoBrief(
         model,
         outputSchema: BRIEF_SCHEMA,
       }))
-      const result: any = await withTimeout(activation.result, 5 * 60 * 1000, () => { void activation.dispose() }, controller.signal)
+      const result: any = await withTimeout(activation.result, 5 * 60 * 1000, () => { void activation.dispose().catch(() => {}) }, controller.signal)
+      if (result?.stopReason !== 'completed') return null
       const plainBrief = Array.isArray(result?.output)
         ? result.output.filter((b: any) => b !== null && typeof b === 'object' && b.type === 'text').map((b: any) => String(b.text ?? '')).join('\n').trim()
         : ''
