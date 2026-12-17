@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { buildFixPrompt, interpretResult, verificationVerdict } from '../dist/lib/fixer.js'
+import { BRIEF_SCHEMA, OUTPUT_SCHEMA } from '../dist/lib/fixer/runtime.js'
 
 /** A defect shaped like the parsed Excel row. */
 const bug = {
@@ -441,4 +442,23 @@ test('interpretResult ignores trailing non-fix status JSON and roundFixes format
   })
   assert.match(prompt, /文件:Demo\.cs/)
   assert.doesNotMatch(prompt, /\[object Object\]/)
+})
+
+test('subagent output schemas only use DSH-supported JSON schema keywords', () => {
+  const allowed = new Set(['type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const', 'title', 'description', 'default'])
+  const walk = node => {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return
+    for (const [key, value] of Object.entries(node)) {
+      assert.equal(allowed.has(key), true, `unsupported schema keyword: ${key}`)
+      if (key === 'properties' && value && typeof value === 'object') {
+        for (const prop of Object.values(value)) walk(prop)
+      } else if (key === 'items') {
+        walk(value)
+      } else if (key === 'oneOf' && Array.isArray(value)) {
+        for (const branch of value) walk(branch)
+      }
+    }
+  }
+  walk(OUTPUT_SCHEMA)
+  walk(BRIEF_SCHEMA)
 })

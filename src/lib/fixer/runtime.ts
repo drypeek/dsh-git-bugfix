@@ -22,9 +22,9 @@ export const OUTPUT_SCHEMA = {
         properties: {
           command: { type: 'string' },
           exitCode: { type: 'integer' },
-          passed: { type: 'integer', minimum: 0 },
-          failed: { type: 'integer', minimum: 0 },
-          skipped: { type: 'integer', minimum: 0 },
+          passed: { type: 'integer' },
+          failed: { type: 'integer' },
+          skipped: { type: 'integer' },
         },
         required: ['command', 'exitCode'],
         additionalProperties: false,
