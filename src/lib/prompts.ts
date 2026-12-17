@@ -231,8 +231,8 @@ export function buildFixPrompt({
   }
   lines.push('## 编译验证')
   if (verify) {
-    lines.push('请在 verificationChecks 数组逐项报告实际执行的 command 和整数 exitCode，测试命令还需提供 passed、failed、skipped 三项非负整数，纯编译命令省略计数。')
-    lines.push('本次**开启**编译验证：按仓库构建方式执行必要编译/测试，并在 `verification` 中逐项记录命令、退出码、通过/失败/跳过数量及关键输出。只有实际执行且退出码为 0、没有失败且至少有有效通过结果时才可报告“通过”；没有执行、仅跳过或数量为 0 时写“未验证”或“无法确认”，不可以声称通过。不通过则继续修复或上报。')
+    lines.push('请在 verificationChecks 数组逐项报告针对**最终代码态**实际执行的 command 和整数 exitCode，测试命令还需提供 passed、failed、skipped 三项非负整数，纯编译命令省略计数。')
+    lines.push('本次**开启**编译验证：按仓库构建方式执行必要编译/测试，并在 `verification` 中记录最终验证命令、退出码、通过/失败/跳过数量及关键输出。注意新 worktree 仅含受版本控制文件，不含 `obj/`、`bin/`、`node_modules/` 等被忽略的本地缓存，**勿盲目加 `--no-restore` 等跳过还原的参数**（缺缓存时先还原再构建）。若前次仅因环境/还原参数失败而后续还原后已通过，**`verification` 与 `verificationChecks` 只记录最终验证通过的命令与结果，勿保留中间试错失败描述或“失败”字样**。只有实际执行且退出码为 0、没有失败且至少有有效通过结果时才可报告“通过”；没有执行、仅跳过或数量为 0 时写“未验证”或“无法确认”，不可以声称通过。不通过则继续修复或上报。')
   } else {
     lines.push('本次**关闭**编译验证：不要运行构建命令，`verification` 写“未验证”。')
   }

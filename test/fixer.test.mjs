@@ -462,3 +462,18 @@ test('subagent output schemas only use DSH-supported JSON schema keywords', () =
   walk(OUTPUT_SCHEMA)
   walk(BRIEF_SCHEMA)
 })
+
+test('verify prompt warns about fresh worktree caches and reporting only final verification checks', () => {
+  const prompt = buildFixPrompt({
+    bug,
+    record: { bugs: [] },
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-1003',
+    branch: 'bugfix/bug-1003',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: true,
+  })
+  assert.match(prompt, /--no-restore/)
+  assert.match(prompt, /只记录最终验证通过的命令与结果/)
+})
