@@ -37,9 +37,9 @@ import {
   interpretResult,
   looksLikePermissionIssue,
   parentModel,
+  providerCapabilities,
   resolveParentAgent,
   resolveSubagentProvider,
-  SUBAGENT_PROVIDER,
 } from './subagent.js'
 
 export interface RunnerContext extends IntegrationContext {
@@ -501,12 +501,12 @@ export async function runFix(
   }
   await ctx.host.store.save(record)
 
-  const parent = await resolveParentAgent(ctx.host.ctx, sessionId)
+  const parent = await resolveParentAgent(ctx.host.ctx, sessionId, record)
   const subagents = ctx.host.ctx.get('subagents')
   if (subagents === undefined) throw new FixerError('subagents-unavailable', '当前部署没有提供子代理服务，无法启动修复')
   const provider = resolveSubagentProvider(record)
-  const isSpawn = provider === SUBAGENT_PROVIDER
-  const model = isSpawn ? parentModel(ctx.host.ctx, parent) : undefined
+  const caps = providerCapabilities(ctx.host.ctx, provider)
+  const model = caps.agentOptions ? parentModel(ctx.host.ctx, parent) : undefined
   const slug = slugFor(bug)
 
   if (!resume) {
@@ -567,7 +567,7 @@ export async function runFix(
     repoBrief: repoBrief ?? '',
     rootAgents,
     diagnoseMode: record.settings.diagnoseMode,
-    useStructuredTool: isSpawn,
+    useStructuredTool: caps.outputSchema,
   })
   if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
   const label = `缺陷 ${bug.id !== '' ? `#${bug.id}` : bug.key} 修复`
@@ -580,6 +580,7 @@ export async function runFix(
     signal,
     model,
     outputSchema: OUTPUT_SCHEMA,
+    capabilities: caps,
   }))
   entry.activation = activation
   bug.fix.childSessionId = activation.childId ?? ''

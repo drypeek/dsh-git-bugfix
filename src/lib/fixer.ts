@@ -128,6 +128,10 @@ export class Fixer implements FixerHost {
     if (!('record' in resolved)) {
       throw new FixerError('not-git-repository', '当前工作目录不是 Git 仓库，无法使用缺陷自动修复。请先在一个 Git 仓库的会话中打开这个页签。')
     }
+    const isKnownChild = resolved.record.bugs.some(bug => bug.fix.childSessionId === request.sessionId)
+    if (!isKnownChild && resolved.record.runtime) {
+      (resolved.record.runtime as any).rootSessionId ??= request.sessionId
+    }
     return resolved.record
   }
 

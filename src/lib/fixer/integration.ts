@@ -46,9 +46,9 @@ import {
   buildActivationSpec,
   interpretResult,
   parentModel,
+  providerCapabilities,
   resolveParentAgent,
   resolveSubagentProvider,
-  SUBAGENT_PROVIDER,
 } from './subagent.js'
 
 export interface IntegrationContext {
@@ -588,12 +588,14 @@ export async function runResolveMergeWithAi(
   const merge = record.merge
   if (merge.aiResolving === true) throw new FixerError('ai-resolving', 'AI 正在解决冲突，请稍候')
   if (!existsSync(merge.dir)) throw new FixerError('merge-dir-missing', '冲突处理目录已不存在，请刷新后重试')
-  const parent = await resolveParentAgent(ctx.host.ctx, request.sessionId)
+  const parent = await resolveParentAgent(ctx.host.ctx, request.sessionId, record)
   await assertMergeTarget(record, merge)
   if (merge.aiResolving === true) throw new FixerError('ai-resolving', 'AI 正在解决冲突，请稍候')
   const subagents = ctx.host.ctx.get('subagents')
   if (subagents === undefined) throw new FixerError('subagents-unavailable', '当前部署没有提供子代理服务，无法自动解决冲突')
   const model = parentModel(ctx.host.ctx, parent)
+  const provider = resolveSubagentProvider(record)
+  const caps = providerCapabilities(ctx.host.ctx, provider)
   const bug = merge.kind === 'fix-apply' ? record.bugs.find((candidate: any) => candidate.key === merge.key) : undefined
   const filesList: string[] = merge.files.slice(0, 50)
   const trimmedGuidance = sanitizePromptBlock(guidance, 'user_guidance', 4000)
@@ -620,7 +622,7 @@ export async function runResolveMergeWithAi(
     '1. 只修改上面的冲突文件，消除 `<<<<<<<`、`=======`、`>>>>>>>` 冲突标记，尽量保留双方有效修改。',
     '2. 如果遇到无法判断业务语义取舍的复杂冲突，不要瞎猜，保持文件原样并把 status 报为 `needs_confirmation`，在 `detail` 里写明疑问。',
     '3. 不要执行 `git commit`、`git push`、`git merge --abort` 或 `git cherry-pick --abort`。',
-    resolveSubagentProvider(record) === SUBAGENT_PROVIDER
+    caps.outputSchema
       ? '4. 完成后必须调用 `structured_output` 上报结果（status 为 `fixed` / `needs_confirmation` / `failed`）。'
       : '4. 完成后在回复末尾附带 ```json {"status":"fixed","cause":"...","change":"...","summary":"...","detail":"...","files":[]} ``` 结果块。',
   ].filter(Boolean)
@@ -662,7 +664,6 @@ export async function runResolveMergeWithAi(
     merge.aiCancelling = false
     await ctx.host.store.save(record)
     controller.signal.throwIfAborted()
-    const provider = resolveSubagentProvider(record)
     const activation = await subagents.startActivation(buildActivationSpec({
       provider,
       label: 'AI 解决合并冲突',
@@ -670,8 +671,9 @@ export async function runResolveMergeWithAi(
       prompt: lines.join('\n'),
       parent,
       signal: controller.signal,
-      model: provider === SUBAGENT_PROVIDER ? model : undefined,
+      model: caps.agentOptions ? model : undefined,
       outputSchema: OUTPUT_SCHEMA,
+      capabilities: caps,
     }))
     operation.activation = activation
     let result: any

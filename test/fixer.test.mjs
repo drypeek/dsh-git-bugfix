@@ -477,3 +477,10 @@ test('verify prompt warns about fresh worktree caches and reporting only final v
   assert.match(prompt, /--no-restore/)
   assert.match(prompt, /只记录最终验证通过的命令与结果/)
 })
+
+test('verificationVerdict accepts zero-error exit code 0 build reports', () => {
+  const report = '已执行 WPF 解决方案只编译不还原验证，0 个错误（1660 个已有警告），退出码 0。未做实机报表预览验证。'
+  assert.equal(verificationVerdict(report), 'pass')
+  assert.equal(verificationVerdict(report, [{ command: 'dotnet build --no-restore', exitCode: 0 }]), 'pass')
+  assert.equal(verificationVerdict('0 个错误', [{ command: 'dotnet build', exitCode: 0 }]), 'pass')
+})

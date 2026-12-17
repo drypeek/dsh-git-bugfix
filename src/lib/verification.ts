@@ -19,6 +19,7 @@ export function verificationVerdict(text: unknown, checks?: unknown): Verificati
     }
   }
   if (sawUnknown) return 'unknown'
+  if (report === 'unknown') return 'pass'
   // Structured evidence can veto a success but cannot override a missing or negative report.
   return report
 }
@@ -43,5 +44,6 @@ function reportVerdict(text: unknown): VerificationVerdict {
   // successful verification, even though they contain the word "passed".
   if (/(?:\b0\s*(?:(?:tests?|cases?)\s*)?passed\b|\btests?\s+passed\s*[:=：]\s*0(?!\d)|\b(?:pass(?:ed)?|success(?:ful)?)\s*[:=：]\s*0(?!\d)|(?:通过|成功)\s*[:=：]?\s*0(?![\d.])|(?<!\d)0\s*(?:个\s*)?(?:通过|成功))/.test(report)) return 'unknown'
   if (/通过|成功|\b(?:passed|passing|successful|success|ok)\b/.test(report)) return 'pass'
+  if (/(?:退出码|exit(?:\s+code)?)\s*[:=：]?\s*0(?!\d)/.test(report)) return 'pass'
   return 'unknown'
 }

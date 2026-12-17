@@ -13,18 +13,52 @@ export function looksLikePermissionIssue(text: unknown): boolean {
   return /权限|批准|审批|拒绝访问|访问被拒|沙箱|sandbox|permission|denied|EPERM|EACCES|access is denied|not permitted/i.test(String(text ?? ''))
 }
 
-export async function resolveParentAgent(ctx: CordisContext, sessionId: string): Promise<any> {
+export async function resolveParentAgent(ctx: CordisContext, sessionId: string, record?: any): Promise<any> {
   const agents = ctx.get('agents')
   if (agents === undefined) throw new FixerError('agents-unavailable', '当前部署没有提供 Agent 服务，无法启动修复')
+  const subagents = ctx.get('subagents') as { rootOf?: (agent: unknown) => any } | undefined
   const live = await agents.get(sessionId)
-  if (live !== undefined) return live
+  if (live !== undefined) {
+    try {
+      const root = typeof subagents?.rootOf === 'function' ? subagents.rootOf(live) : undefined
+      if (root !== undefined && root !== null) {
+        if (record?.runtime && typeof root.id === 'string' && root.id !== '') record.runtime.rootSessionId = root.id
+        return root
+      }
+    } catch {
+      // Fall back to live agent.
+    }
+    return live
+  }
   const controller = ctx.get('sessionController') as { resolveAgent?: (id: string) => Promise<any> } | undefined
   if (controller !== undefined && typeof controller.resolveAgent === 'function') {
-    const result = await controller.resolveAgent(sessionId)
-    if (result !== undefined && result !== null && 'agent' in result && result.agent !== undefined) return result.agent
-    const reason = result !== undefined && result !== null && result.error !== undefined
-      ? String(result.error.message ?? result.error)
-      : '未知原因'
+    let result: any
+    let thrownReason = ''
+    try {
+      result = await controller.resolveAgent(sessionId)
+    } catch (error) {
+      thrownReason = error instanceof Error ? error.message : String(error)
+    }
+    if (result !== undefined && result !== null && 'agent' in result && result.agent !== undefined) {
+      if (record?.runtime && typeof result.agent.id === 'string' && result.agent.id !== '') {
+        record.runtime.rootSessionId = result.agent.id
+      }
+      return result.agent
+    }
+    const reason = thrownReason !== ''
+      ? thrownReason
+      : (result !== undefined && result !== null && result.error !== undefined
+          ? String(result.error.message ?? result.error)
+          : '未知原因')
+    const isSubagentOwned = /owned by subagent routing/i.test(reason)
+      || (Array.isArray(record?.bugs) && record.bugs.some((b: any) => b?.fix?.childSessionId === sessionId))
+    if (isSubagentOwned) {
+      const fallbackId = typeof record?.runtime?.rootSessionId === 'string' ? record.runtime.rootSessionId : ''
+      if (fallbackId !== '' && fallbackId !== sessionId) {
+        return resolveParentAgent(ctx, fallbackId, record)
+      }
+      throw new FixerError('session-not-active', '当前处于子代理会话视图，请点击左上角面包屑返回主对话后再启动或继续修复')
+    }
     throw new FixerError('session-not-active', `无法激活当前会话：${reason}`)
   }
   throw new FixerError('session-not-active', '当前会话尚未激活，请先在该会话中发送一条消息后再试')
@@ -89,7 +123,20 @@ export async function modelInfo(
   return null
 }
 
-export function buildActivationSpec({ provider, label, cwd, prompt, parent, signal, model, outputSchema }: {
+export function providerCapabilities(ctx: CordisContext | undefined, provider: SubagentProvider): { outputSchema: boolean; agentOptions: boolean } {
+  const subagents = ctx?.get?.('subagents') as { getProvider?: (name: string) => { capabilities?: { outputSchema?: boolean; agentOptions?: boolean } } | undefined } | undefined
+  const registered = typeof subagents?.getProvider === 'function' ? subagents.getProvider(provider) : undefined
+  if (registered?.capabilities !== undefined) {
+    return {
+      outputSchema: registered.capabilities.outputSchema === true,
+      agentOptions: registered.capabilities.agentOptions === true,
+    }
+  }
+  const isSpawn = provider === SUBAGENT_PROVIDER
+  return { outputSchema: isSpawn, agentOptions: isSpawn }
+}
+
+export function buildActivationSpec({ provider, label, cwd, prompt, parent, signal, model, outputSchema, capabilities }: {
   provider: SubagentProvider
   label: string
   cwd: string
@@ -98,8 +145,9 @@ export function buildActivationSpec({ provider, label, cwd, prompt, parent, sign
   signal: AbortSignal
   model?: { provider: string; model: string; reasoningEffort?: string | null }
   outputSchema?: unknown
+  capabilities?: { outputSchema: boolean; agentOptions: boolean }
 }): Record<string, unknown> {
-  const isSpawn = provider === SUBAGENT_PROVIDER
+  const caps = capabilities ?? { outputSchema: provider === SUBAGENT_PROVIDER, agentOptions: provider === SUBAGENT_PROVIDER }
   return {
     provider,
     label,
@@ -108,8 +156,8 @@ export function buildActivationSpec({ provider, label, cwd, prompt, parent, sign
     prompt: [{ type: 'text', text: prompt }],
     parent,
     signal,
-    ...(isSpawn && outputSchema !== undefined ? { outputSchema } : {}),
-    ...(isSpawn && model !== undefined
+    ...(caps.outputSchema && outputSchema !== undefined ? { outputSchema } : {}),
+    ...(caps.agentOptions && model !== undefined
       ? {
           agentOptions: {
             provider: model.provider,
@@ -208,9 +256,16 @@ export function interpretResult(result: any): InterpretedResult {
   // A structured result from an aborted/timed-out activation is stale data. It
   // must never turn an unsuccessful activation into a successful fix.
   if (result.stopReason !== 'completed') {
+    const reasonLabels: Record<string, string> = {
+      aborted: '已中止 (aborted)',
+      error: '执行出错 (error)',
+      'max-tokens': '达到输出长度上限 (max-tokens)',
+      refusal: '模型拒绝执行 (refusal)',
+    }
+    const reasonText = reasonLabels[String(result.stopReason ?? '')] ?? String(result.stopReason ?? 'unknown')
     const diagnostic = typeof result.diagnostic === 'string' && result.diagnostic !== '' ? `：${result.diagnostic}` : ''
     const trailing = outputText !== '' ? `\n\n${outputText.slice(0, 4000)}` : ''
-    return failedResult(outputText, `修复未正常结束（${String(result.stopReason ?? 'unknown')}）${diagnostic}${trailing}`)
+    return failedResult(outputText, `修复未正常结束（${reasonText}）${diagnostic}${trailing}`)
   }
 
   const hasStructured = result.structured !== undefined && result.structured !== null
@@ -265,13 +320,13 @@ export async function ensureRepoBrief(
     if (subagents === undefined) return null
     let parent: any
     try {
-      parent = await resolveParentAgent(host.ctx, sessionId)
+      parent = await resolveParentAgent(host.ctx, sessionId, record)
     } catch {
       return null
     }
     const provider = resolveSubagentProvider(record)
-    const isSpawn = provider === SUBAGENT_PROVIDER
-    const model = isSpawn ? parentModel(host.ctx, parent) : undefined
+    const caps = providerCapabilities(host.ctx, provider)
+    const model = caps.agentOptions ? parentModel(host.ctx, parent) : undefined
     const briefPrompt = [
       '你是项目结构速览助手。请用尽量少的步骤（建议 ≤ 6 步，优先用 glob/read，不要修改任何文件、不要执行写命令），为后续修 Bug 的子代理整理一份精简、高密度的项目速览（总字数 ≤ 1500 字）：',
       `1. 工作目录：${cwd}`,
@@ -280,7 +335,7 @@ export async function ensureRepoBrief(
       '   - 关键开发规范与边界约定（例如从 AGENTS.md / .agents / 规则文档提炼的核心红线，跳过流程性描述）',
       '   - 业务文档/知识库索引（如有 `docs/`、`knowledge/` 目录，列出关键文档的文件名与路径，方便修具体模块时按需精准查阅）',
       '   - 常用构建或验证命令（如有）',
-      isSpawn
+      caps.outputSchema
         ? '3. 完成后调用 `structured_output`，返回 `{ "brief": "..." }`。'
         : '3. 完成后直接输出上述速览正文（纯文本或 Markdown 即可）。',
     ].join('\n')
@@ -301,6 +356,7 @@ export async function ensureRepoBrief(
         signal: controller.signal,
         model,
         outputSchema: BRIEF_SCHEMA,
+        capabilities: caps,
       }))
       const result: any = await withTimeout(activation.result, 5 * 60 * 1000, () => { void activation.dispose().catch(() => {}) }, controller.signal)
       if (result?.stopReason !== 'completed') return null
