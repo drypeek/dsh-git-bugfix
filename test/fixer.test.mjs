@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { buildFixPrompt, interpretResult, verificationVerdict } from '../dist/lib/fixer.js'
 import { BRIEF_SCHEMA, OUTPUT_SCHEMA } from '../dist/lib/fixer/runtime.js'
+import { resolveParentAgent } from '../dist/lib/fixer/subagent.js'
 
 /** A defect shaped like the parsed Excel row. */
 const bug = {
@@ -483,4 +484,34 @@ test('verificationVerdict accepts zero-error exit code 0 build reports', () => {
   assert.equal(verificationVerdict(report), 'pass')
   assert.equal(verificationVerdict(report, [{ command: 'dotnet build --no-restore', exitCode: 0 }]), 'pass')
   assert.equal(verificationVerdict('0 个错误', [{ command: 'dotnet build', exitCode: 0 }]), 'pass')
+})
+
+test('resolveParentAgent traces subagent child session back to root conversation via sessionQuery', async () => {
+  const rootAgent = { id: 'root-session-1' }
+  const ctx = {
+    get(name) {
+      if (name === 'agents') return { get: () => undefined }
+      if (name === 'sessionController') {
+        return {
+          resolveAgent: async id => {
+            if (id === 'child-session-1') throw new Error('session "child-session-1" is owned by subagent routing')
+            if (id === 'root-session-1') return { agent: rootAgent }
+            return { error: new Error('not found') }
+          },
+        }
+      }
+      if (name === 'sessionQuery') {
+        return {
+          traceSession: async id => id === 'child-session-1'
+            ? { complete: true, root: { id: 'root-session-1' }, ancestors: [{ id: 'root-session-1' }] }
+            : null,
+        }
+      }
+      return undefined
+    },
+  }
+  const record = { rootSessionId: '', runtime: {}, bugs: [] }
+  const resolved = await resolveParentAgent(ctx, 'child-session-1', record)
+  assert.equal(resolved, rootAgent)
+  assert.equal(record.rootSessionId, 'root-session-1')
 })

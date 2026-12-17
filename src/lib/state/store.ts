@@ -173,6 +173,7 @@ export class RepoStore {
       : null
     const record: RepoRecord = {
       version: STATE_VERSION,
+      rootSessionId: typeof stored?.rootSessionId === 'string' ? stored.rootSessionId : '',
       root: repo.root,
       gitDir: repo.gitDir,
       branch: repo.branch,
@@ -234,6 +235,7 @@ export class RepoStore {
         integration: record.integration,
         cleanupWarnings: Array.isArray(record.cleanupWarnings) ? record.cleanupWarnings : [],
         repoBrief: record.repoBrief ?? null,
+        rootSessionId: typeof record.rootSessionId === 'string' ? record.rootSessionId : '',
       }
       const serialized = JSON.stringify(payload)
       if (Buffer.byteLength(serialized, 'utf8') > MAX_STATE_BYTES) {

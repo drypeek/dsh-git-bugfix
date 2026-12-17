@@ -181,6 +181,7 @@ export interface RepoRuntime {
   applyChain: Promise<void>
   briefPromise: Promise<string | null> | null
   mergeAi: MergeAiOperation | null
+  rootSessionId?: string
 }
 
 export interface RepoSkillInfo {
@@ -203,6 +204,7 @@ export interface ModelSummary {
 
 export interface RepoRecord {
   version: number
+  rootSessionId?: string
   root: string
   gitDir: string
   branch: string

@@ -13,6 +13,29 @@ export function looksLikePermissionIssue(text: unknown): boolean {
   return /权限|批准|审批|拒绝访问|访问被拒|沙箱|sandbox|permission|denied|EPERM|EACCES|access is denied|not permitted/i.test(String(text ?? ''))
 }
 
+async function resolveRootSessionId(ctx: CordisContext, sessionId: string, record?: any): Promise<string> {
+  const query = ctx.get('sessionQuery') as { traceSession?: (id: string) => Promise<any> } | undefined
+  if (query !== undefined && typeof query.traceSession === 'function') {
+    try {
+      const trace = await query.traceSession(sessionId)
+      if (trace?.complete === true && typeof trace.root?.id === 'string' && trace.root.id !== '' && trace.root.id !== sessionId) {
+        return trace.root.id
+      }
+      if (Array.isArray(trace?.ancestors) && trace.ancestors.length > 0) {
+        const top = trace.ancestors[trace.ancestors.length - 1]
+        if (typeof top?.id === 'string' && top.id !== '' && top.id !== sessionId) return top.id
+      }
+    } catch {
+      // Fall back to persisted rootSessionId.
+    }
+  }
+  const persisted = typeof record?.rootSessionId === 'string' ? record.rootSessionId : ''
+  if (persisted !== '' && persisted !== sessionId) return persisted
+  const cached = typeof record?.runtime?.rootSessionId === 'string' ? record.runtime.rootSessionId : ''
+  if (cached !== '' && cached !== sessionId) return cached
+  return ''
+}
+
 export async function resolveParentAgent(ctx: CordisContext, sessionId: string, record?: any): Promise<any> {
   const agents = ctx.get('agents')
   if (agents === undefined) throw new FixerError('agents-unavailable', '当前部署没有提供 Agent 服务，无法启动修复')
@@ -22,11 +45,17 @@ export async function resolveParentAgent(ctx: CordisContext, sessionId: string, 
     try {
       const root = typeof subagents?.rootOf === 'function' ? subagents.rootOf(live) : undefined
       if (root !== undefined && root !== null) {
-        if (record?.runtime && typeof root.id === 'string' && root.id !== '') record.runtime.rootSessionId = root.id
+        if (typeof root.id === 'string' && root.id !== '') {
+          if (record) record.rootSessionId = root.id
+          if (record?.runtime) record.runtime.rootSessionId = root.id
+        }
         return root
       }
     } catch {
       // Fall back to live agent.
+    }
+    if (record && !record.bugs?.some?.((b: any) => b?.fix?.childSessionId === sessionId)) {
+      record.rootSessionId = sessionId
     }
     return live
   }
@@ -40,9 +69,9 @@ export async function resolveParentAgent(ctx: CordisContext, sessionId: string, 
       thrownReason = error instanceof Error ? error.message : String(error)
     }
     if (result !== undefined && result !== null && 'agent' in result && result.agent !== undefined) {
-      if (record?.runtime && typeof result.agent.id === 'string' && result.agent.id !== '') {
-        record.runtime.rootSessionId = result.agent.id
-      }
+      const resolvedId = typeof result.agent.id === 'string' && result.agent.id !== '' ? result.agent.id : sessionId
+      if (record) record.rootSessionId = resolvedId
+      if (record?.runtime) record.runtime.rootSessionId = resolvedId
       return result.agent
     }
     const reason = thrownReason !== ''
@@ -53,11 +82,13 @@ export async function resolveParentAgent(ctx: CordisContext, sessionId: string, 
     const isSubagentOwned = /owned by subagent routing/i.test(reason)
       || (Array.isArray(record?.bugs) && record.bugs.some((b: any) => b?.fix?.childSessionId === sessionId))
     if (isSubagentOwned) {
-      const fallbackId = typeof record?.runtime?.rootSessionId === 'string' ? record.runtime.rootSessionId : ''
+      if (record?.rootSessionId === sessionId) record.rootSessionId = ''
+      if (record?.runtime?.rootSessionId === sessionId) record.runtime.rootSessionId = ''
+      const fallbackId = await resolveRootSessionId(ctx, sessionId, record)
       if (fallbackId !== '' && fallbackId !== sessionId) {
         return resolveParentAgent(ctx, fallbackId, record)
       }
-      throw new FixerError('session-not-active', '当前处于子代理会话视图，请点击左上角面包屑返回主对话后再启动或继续修复')
+      throw new FixerError('session-not-active', '当前处于子代理会话视图且未能定位主对话，请点击左上角面包屑返回主对话后再启动或继续修复')
     }
     throw new FixerError('session-not-active', `无法激活当前会话：${reason}`)
   }
