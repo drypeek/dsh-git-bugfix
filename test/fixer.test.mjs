@@ -484,6 +484,10 @@ test('verificationVerdict accepts zero-error exit code 0 build reports', () => {
   assert.equal(verificationVerdict(report), 'pass')
   assert.equal(verificationVerdict(report, [{ command: 'dotnet build --no-restore', exitCode: 0 }]), 'pass')
   assert.equal(verificationVerdict('0 个错误', [{ command: 'dotnet build', exitCode: 0 }]), 'pass')
+  assert.equal(
+    verificationVerdict('报表模板校验通过（PASS 1 个，错误数 0、警告数 0）；WPF 解决方案 Debug 编译退出码 0，0 个 CS 错误，22 个既有警告，未回拷运行目录。'),
+    'pass',
+  )
 })
 
 test('resolveParentAgent traces subagent child session back to root conversation via sessionQuery', async () => {
