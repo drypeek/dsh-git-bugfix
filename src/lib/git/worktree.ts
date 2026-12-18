@@ -152,8 +152,13 @@ export async function createApplyWorktree({ root, worktreePath, branch, signal }
 
 export async function removeWorktree(root: string, worktreePath: string, signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
   const target = await resolvePluginPath(root, worktreePath)
+  const canonicalTarget = await realpath(target).catch(() => target)
   const registered = await listWorktrees(root, signal)
-  if (!registered.some(entry => path.relative(entry.path, target) === '')) throw new Error('工作区未在当前仓库注册')
+  const isRegistered = await Promise.all(registered.map(async entry => {
+    const canonicalEntry = await realpath(entry.path).catch(() => entry.path)
+    return path.relative(canonicalEntry, canonicalTarget) === ''
+  }))
+  if (!isRegistered.some(Boolean)) throw new Error('工作区未在当前仓库注册')
   const result = await git({ cwd: root, args: ['worktree', 'remove', '--force', target], signal, timeoutMs: 120000 })
   // Never bypass Git's refusal (e.g. locked worktree) with recursive rm or global prune.
   if (result.code === 0 && !existsSync(target)) return { ok: true, message: '' }

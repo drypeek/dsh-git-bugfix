@@ -714,7 +714,10 @@ export async function runBatchQueue(ctx: RunnerContext, record: any, keys: strin
       const key = queue.shift()
       if (key === undefined) break
       const bug = record.bugs.find((candidate: any) => candidate.key === key)
-      if (bug === undefined || bug.fix.status !== 'idle' || record.runtime.active.has(key) || runtimeWaiters(record).has(key)) continue
+      if (bug === undefined || bug.fix.status !== 'idle' || record.runtime.active.has(key) || runtimeWaiters(record).has(key)) {
+        record.batch.done += 1
+        continue
+      }
       if (record.batch.aborted) break
       const controller = new AbortController()
       const entry = { controller, activation: undefined, nextGuidance: '', key, startedAt: Date.now() }

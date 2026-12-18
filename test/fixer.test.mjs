@@ -413,6 +413,7 @@ test('verificationVerdict accepts partial check counts, prioritizes failures, an
   assert.equal(verificationVerdict('编译通过', [{ command: 'dotnet build', exitCode: 0 }]), 'pass')
   assert.equal(verificationVerdict('测试通过', [{ command: 'npm test', exitCode: 0, passed: 5, failed: 0 }]), 'pass')
   assert.equal(verificationVerdict('未验证', []), 'none')
+  assert.equal(verificationVerdict('编译通过', []), 'pass')
   assert.equal(verificationVerdict('通过', [{ command: ' ', exitCode: 0 }, { command: 'npm test', exitCode: 1 }]), 'fail')
   assert.equal(verificationVerdict('构建成功 0.8s'), 'pass')
   assert.equal(verificationVerdict('编译通过: 0.42s'), 'pass')

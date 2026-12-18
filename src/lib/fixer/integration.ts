@@ -32,7 +32,8 @@ import { sanitizePromptBlock } from '../prompts.js'
 import { STATE_DIR, snapshot } from '../state.js'
 import type { RequestFacts } from '../types.js'
 import { cleanupBugAttachments } from './attachments.js'
-import { recordCleanupWarning, resetBugToIdle, safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
+import { resetBugToIdle, recordCleanupWarning, safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
+import { repositoryBusy } from './operations.js'
 import {
   type FixerHost,
   hasActiveFixes,
@@ -81,8 +82,8 @@ export async function assertMergeTarget(record: any, merge: any): Promise<void> 
 }
 
 export async function reconcileMerge(host: FixerHost, record: any): Promise<void> {
-  if (record.merge === null) return
   const merge = record.merge
+  if (merge === null) return
   const expected = merge.kind === 'integration-merge' ? 'merge' : 'cherry-pick'
   let activeOp = ''
   if (existsSync(merge.dir)) {
@@ -92,6 +93,7 @@ export async function reconcileMerge(host: FixerHost, record: any): Promise<void
       activeOp = ''
     }
   }
+  if (record.merge !== merge || repositoryBusy(record)) return
   if (!existsSync(merge.dir) || activeOp !== expected) {
     if (merge.kind === 'fix-apply') {
       const bug = record.bugs.find((candidate: any) => candidate.key === merge.key)

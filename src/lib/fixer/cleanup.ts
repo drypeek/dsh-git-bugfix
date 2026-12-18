@@ -35,8 +35,15 @@ export function clearCleanupWarning(record: any, { path: dirPath = '', branch = 
 
 export async function safeRemoveWorktree(record: any, worktreePath: string, branch = ''): Promise<boolean> {
   if (!worktreePath) return true
+  const canonicalTarget = await import('node:fs/promises').then(fs => fs.realpath(worktreePath)).catch(() => path.resolve(worktreePath))
   const registered = await listWorktrees(record.root)
-  const isRegistered = registered.some(entry => path.relative(entry.path, path.resolve(worktreePath)) === '')
+  const isRegistered = registered.some(entry => {
+    try {
+      return path.relative(realpathSync(entry.path), canonicalTarget) === ''
+    } catch {
+      return path.relative(entry.path, path.resolve(worktreePath)) === ''
+    }
+  })
   if (isRegistered) {
     const area = /^bugfix\/\d{8}-\d{6}(?:-\d+)?$/.test(branch) ? 'branches' : 'worktrees'
     const res = await assertManagedWorktree(record.root, worktreePath, branch, area)
@@ -206,6 +213,7 @@ export function openCleanupDirectory(root: string, targetPath: string): { ok: tr
   }
   const cmd = process.platform === 'win32' ? 'explorer.exe' : (process.platform === 'darwin' ? 'open' : 'xdg-open')
   const child = spawn(cmd, [dirToOpen], { detached: true, stdio: 'ignore' })
+  child.on('error', () => {})
   child.unref()
   return { ok: true, opened: dirToOpen }
 }

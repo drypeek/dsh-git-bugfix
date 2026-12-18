@@ -4,7 +4,7 @@ export function verificationVerdict(text: unknown, checks?: unknown): Verificati
   const report = reportVerdict(text)
   if (report === 'fail' || checks === undefined) return report
   if (!Array.isArray(checks)) return 'unknown'
-  if (checks.length === 0) return report === 'none' ? 'none' : 'unknown'
+  if (checks.length === 0) return report
   let sawUnknown = false
   for (const check of checks) {
     if (!check || typeof check.command !== 'string' || !check.command.trim() || !Number.isSafeInteger(check.exitCode)) {

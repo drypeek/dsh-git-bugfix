@@ -55,7 +55,7 @@ export function createDiffView(t: TranslateFn) {
   return function BugFixDiffView({ useTabInfo }: { useTabInfo: () => { tab: any } }) {
     const { tab } = useTabInfo()
     const params = tabParams(tab)
-    const contentId = typeof tab.contentId === 'string' ? tab.contentId : ''
+    const contentId = typeof tab?.contentId === 'string' ? tab.contentId : ''
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId : ''
     const cwd = typeof params.cwd === 'string' ? params.cwd : ''
     const key = typeof params.key === 'string' ? params.key : ''

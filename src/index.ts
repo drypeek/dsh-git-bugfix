@@ -56,7 +56,15 @@ export function apply(ctx: CordisContext): void {
             }
             if (bodyMode === 'json') {
               const text = buffer.toString('utf8').trim()
-              body = text === '' ? {} : JSON.parse(text)
+              if (text === '') {
+                body = {}
+              } else {
+                try {
+                  body = JSON.parse(text)
+                } catch {
+                  throw new FixerError('invalid-json', '请求 JSON 格式无效')
+                }
+              }
             } else if (bodyMode === 'bytes') {
               bytes = buffer
             }
