@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { rmdir } from 'node:fs/promises'
+import { readdir, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
 import { assertManagedWorktree, listWorktrees, removeWorktree } from '../git.js'
@@ -31,6 +31,19 @@ export function clearCleanupWarning(record: any, { path: dirPath = '', branch = 
   record.cleanupWarnings = record.cleanupWarnings.filter((w: any) =>
     !(dirPath !== '' && w.path === dirPath) && !(branch !== '' && w.branch === branch),
   )
+}
+
+async function removeEmptyDirTree(dirPath: string): Promise<void> {
+  const entries = await readdir(dirPath, { withFileTypes: true })
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      const err = new Error(`ENOTEMPTY: directory not empty, rmdir '${dirPath}'`) as NodeJS.ErrnoException
+      err.code = 'ENOTEMPTY'
+      throw err
+    }
+    await removeEmptyDirTree(path.join(dirPath, entry.name))
+  }
+  await rmdir(dirPath)
 }
 
 export async function safeRemoveWorktree(record: any, worktreePath: string, branch = ''): Promise<boolean> {
@@ -77,8 +90,8 @@ export async function safeRemoveWorktree(record: any, worktreePath: string, bran
   for (const waitMs of [0, 150, 300]) {
     if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
     try {
-      // Without a Git registration only an empty directory is safe to remove.
-      await rmdir(verified)
+      // Without a Git registration only an empty directory tree is safe to remove.
+      await removeEmptyDirTree(verified)
       lastError = ''
       break
     } catch (err) {

@@ -2183,6 +2183,10 @@ test('cleanup respects Git worktree locks and preserves unregistered nonempty di
     await writeFile(join(orphan, 'personal.txt'), 'keep')
     assert.equal(await fixer.safeRemoveWorktree(record, orphan), false)
     assert.equal(await readFile(join(orphan, 'personal.txt'), 'utf8'), 'keep')
+    const emptyTree = join(repo.path, '.dsh-git-bugfix', 'worktrees', 'leftover-empty-tree')
+    await mkdir(join(emptyTree, 'Wpf', 'bin'), { recursive: true })
+    assert.equal(await fixer.safeRemoveWorktree(record, emptyTree), true)
+    assert.equal(existsSync(emptyTree), false)
   } finally {
     await repo.remove()
   }
