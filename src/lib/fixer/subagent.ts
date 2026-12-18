@@ -18,12 +18,17 @@ async function resolveRootSessionId(ctx: CordisContext, sessionId: string, recor
   if (query !== undefined && typeof query.traceSession === 'function') {
     try {
       const trace = await query.traceSession(sessionId)
-      if (trace?.complete === true && typeof trace.root?.id === 'string' && trace.root.id !== '' && trace.root.id !== sessionId) {
-        return trace.root.id
+      const rootId = trace?.root?.header?.id ?? trace?.root?.id
+      if (trace?.complete === true && typeof rootId === 'string' && rootId !== '' && rootId !== sessionId) {
+        return rootId
       }
       if (Array.isArray(trace?.ancestors) && trace.ancestors.length > 0) {
         const top = trace.ancestors[trace.ancestors.length - 1]
-        if (typeof top?.id === 'string' && top.id !== '' && top.id !== sessionId) return top.id
+        const topId = top?.header?.id ?? top?.id
+        if (typeof topId === 'string' && topId !== '' && topId !== sessionId) return topId
+      }
+      if (typeof trace?.unresolvedParentId === 'string' && trace.unresolvedParentId !== '' && trace.unresolvedParentId !== sessionId) {
+        return trace.unresolvedParentId
       }
     } catch {
       // Fall back to persisted rootSessionId.

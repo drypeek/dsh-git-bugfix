@@ -503,7 +503,7 @@ test('resolveParentAgent traces subagent child session back to root conversation
       if (name === 'sessionQuery') {
         return {
           traceSession: async id => id === 'child-session-1'
-            ? { complete: true, root: { id: 'root-session-1' }, ancestors: [{ id: 'root-session-1' }] }
+            ? { complete: true, root: { header: { id: 'root-session-1' } }, ancestors: [{ header: { id: 'root-session-1' } }] }
             : null,
         }
       }
