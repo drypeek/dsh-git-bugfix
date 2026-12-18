@@ -152,9 +152,8 @@ export function BugBlock({
         h(StatusBadge, { status, t }),
         h('span', { id: headingId, className: 'bf-bug-title--compact', title: bug.title }, bug.title),
       ),
-      h('div', { className: 'bf-row bf-row--tight bf-bug-actions', onClick: (event: any) => event.stopPropagation() },
-        files.length > 0 && h('span', { className: 'bf-muted' }, text(t, 'bug.filesCount', { count: files.length })),
-        h('span', { className: 'bf-muted bf-collapse-hint' }, t('action.expand')),
+      files.length > 0 && h('div', { className: 'bf-row bf-row--tight bf-bug-actions', onClick: (event: any) => event.stopPropagation() },
+        h('span', { className: 'bf-muted' }, text(t, 'bug.filesCount', { count: files.length })),
       ),
       ),
     )
