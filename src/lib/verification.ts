@@ -34,8 +34,9 @@ function reportVerdict(text: unknown): VerificationVerdict {
   const report = lower
     .replace(/(?:没有|无|未发现|未检测到)\s*(?:任何)?\s*(?:错误|失败|报错)/g, '')
     .replace(/\b(?:no|without)\s+(?:errors?|failures?)\b/g, '')
-    .replace(/(?<!\d)0\s*(?:个\s*)?(?:(?:tests?|cases?|cs|compile|编译|测试)\s*)?(?:errors?\b|failed\b|failures?\b|错误|失败)/g, '')
-    .replace(/(?:\berrors?|\bfailed|\bfailures?|错误数?|失败数?)\s*(?:[:=：]\s*|\s+)0(?!\d)/g, '')
+    .replace(/(?<!\d)0\s*(?:[个条项]\s*)?(?:(?:tests?|cases?|cs|compile|编译|测试)\s*)?(?:errors?\b|failed\b|failures?\b|错误|失败)/g, '')
+    .replace(/\b(?:errors?|failed|failures?)\s*(?:[:=：]\s*|\s+)0(?![\d.])/g, '')
+    .replace(/(?:错误|失败)(?:数|数量|个数|条数)?\s*[:=：]?\s*0(?![\d.])/g, '')
 
   if (/(?:退出码|exit(?:\s+code)?)\s*[:=：]?\s*-?[1-9]\d*/.test(report)) return 'fail'
   if (/失败|未通过|没有通过|不通过|未能通过|未成功|没有成功|不成功|报错|错误|\b(?:fail(?:ed|ures?)?|errors?|unsuccessful|not\s+(?:ok|passed|successful))\b/.test(report)) return 'fail'

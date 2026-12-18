@@ -489,6 +489,10 @@ test('verificationVerdict accepts zero-error exit code 0 build reports', () => {
     verificationVerdict('报表模板校验通过（PASS 1 个，错误数 0、警告数 0）；WPF 解决方案 Debug 编译退出码 0，0 个 CS 错误，22 个既有警告，未回拷运行目录。'),
     'pass',
   )
+  assert.equal(
+    verificationVerdict('报表模板自洽性校验通过：检查4个模板，PASS 4个，错误0、警告0、设计器绘制偏差0。WPF解决方案编译通过：exitCode=0，0个错误（仅既有警告）。'),
+    'pass',
+  )
 })
 
 test('resolveParentAgent traces subagent child session back to root conversation via sessionQuery', async () => {
