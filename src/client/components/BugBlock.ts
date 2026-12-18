@@ -77,7 +77,6 @@ export function BugBlock({
   const [editAddImages, setEditAddImages] = useState<ClipboardImage[]>([])
   const [editRemoveImages, setEditRemoveImages] = useState<string[]>([])
   const [editError, setEditError] = useState('')
-  const [liveOpen, setLiveOpen] = useState(false)
   const [liveData, setLiveData] = useState<any>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -90,7 +89,11 @@ export function BugBlock({
   const running = status === 'preparing' || status === 'running'
   const now = useTick(running)
   useEffect(() => {
-    if (!liveOpen || !running || typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') {
+    if (!running) {
+      setLiveData(null)
+      return undefined
+    }
+    if (collapsed || typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') {
       return undefined
     }
     let cancelled = false
@@ -109,7 +112,7 @@ export function BugBlock({
       cancelled = true
       clearInterval(timer)
     }
-  }, [liveOpen, running, sessionId, cwd, bug.key])
+  }, [collapsed, running, sessionId, cwd, bug.key])
   const meta = STATUS_META[status] ?? STATUS_META.idle
   const id = bug.id !== '' ? `#${bug.id}` : t('bug.noId')
   const hasChanges = (Array.isArray(fix.files) && fix.files.length > 0) || fix.commitSha !== ''
@@ -184,11 +187,6 @@ export function BugBlock({
       fix.attempt > 1 && h('span', { className: 'bf-muted bf-inline-note' }, text(t, 'bug.attempt', { count: fix.attempt })),
     ),
     h('div', { className: 'bf-row bf-bug-actions', onClick: (event: any) => event.stopPropagation() },
-      running && h(Button, {
-        variant: liveOpen ? 'primary' : undefined,
-        onClick: () => setLiveOpen(value => !value),
-        ariaLabel: `${liveOpen ? t('action.hideLiveView') : t('action.liveView')} ${id}`,
-      }, liveOpen ? t('action.hideLiveView') : t('action.liveView')),
       running && h(Button, {
         variant: 'danger',
         disabled: busy,
@@ -393,7 +391,7 @@ export function BugBlock({
         }, t('action.cancelDiscard')),
       ),
     ),
-    running && liveOpen && h('div', { className: 'bf-detail', role: 'region', 'aria-label': t('bug.liveTitle') },
+    running && h('div', { className: 'bf-detail', role: 'region', 'aria-label': t('bug.liveTitle') },
       h('div', { className: 'bf-row bf-row--between' },
         h('span', { className: 'bf-settings-title' }, t('bug.liveTitle')),
         (liveData?.childSessionId || fix.childSessionId) !== '' && h('code', { className: 'bf-code' }, liveData?.childSessionId || fix.childSessionId),
