@@ -169,7 +169,7 @@ export function buildFixPrompt({
   lines.push('   - 与本轮已修复缺陷（`<round_fixes>`）疑似重复、或涉及同一文件/逻辑冲突，需确认是否已解决或如何兼容。')
   lines.push('   上报 `needs_confirmation` 时，`detail` 必须包含两部分：**【需要确认】**（1–3 个具体问题或 A/B 方案，方便用户一句话拍板）和 **【已定位线索】**（已查明的文件路径、行号与结论，供下一轮直接续接，避免重复排查）。')
   lines.push('3. **根因优先、禁止展示层兜底**：确认无误后再以最小改动修根因；严禁在 UI/code-behind 运行时动态改绑定、硬编码映射或事后过滤来掩盖配置/数据层不一致。保持原文件编码与换行（如 `UTF-8 BOM`/`CRLF`），结束前删除未被引用的新建文件。')
-  lines.push('4. **权限与 Git 红线**：只在当前 worktree 内改文件（严禁修改工作区外只读/上级目录）；若权限/自动审查被拒，严禁重试该操作，也严禁在工具参数或汇报文本中请求“放行/绕过审查”，只客观说明业务/范围确认点并上报 `needs_confirmation` 或 `failed`。不要执行任何 Git 写操作（全局严禁 `git push`，勿 commit/pull/fetch/切分支），插件会自动提交并合入本地 bug-fix 分支。')
+  lines.push('4. **权限与 Git 红线**：只在当前 worktree 内改文件（严禁修改工作区外只读/上级目录）；若权限/自动审查被拒，严禁重试该操作，也严禁在工具参数或汇报文本中请求“放行/绕过审查”，只客观说明业务/范围确认点并上报 `needs_confirmation` 或 `failed`。不要执行任何 Git 写操作（全局严禁 `git push`，勿 commit/pull/fetch/切分支），插件会自动提交并合入本地 bug-fix 分支。禁止调用 `send_message`（不要向 `lead` 或主对话发消息）或 `ask_user_question`。')
   if (hasGuidance) {
     lines.push('5. **对照用户意见逐条自检**：提交结果前，务必对照 `<user_guidance>` 与当前工作区 `git diff` 逐条核对，确保用户的每一项意见/问题都已在代码中完整落实，避免遗漏关联分支或只改一半。')
   }
@@ -238,8 +238,8 @@ export function buildFixPrompt({
   }
   lines.push('')
   lines.push(useStructuredTool
-    ? '## 上报格式（结束前必须调用 `structured_output`）'
-    : '## 上报格式（最终回复末尾必须附带以下 `json` 代码块，勿遗漏）')
+    ? '## 上报格式（结束前必须调用 `structured_output`，严禁调用 `send_message` 向 `lead`/主对话发消息）'
+    : '## 上报格式（最终回复末尾必须附带以下 `json` 代码块，严禁调用 `send_message` 向 `lead`/主对话发消息）')
   lines.push('- status: fixed（已修复并自查）/ needs_confirmation（信息不足或有歧义，暂停提问）/ failed（无法修复，如描述不成立或找不到实现）')
   lines.push('- cause: 极简问题原因（1句话，≤60字）')
   lines.push('- change: 极简修改内容（1句话，≤80字）')

@@ -515,3 +515,17 @@ test('resolveParentAgent traces subagent child session back to root conversation
   assert.equal(resolved, rootAgent)
   assert.equal(record.rootSessionId, 'root-session-1')
 })
+
+test('buildFixPrompt forbids calling send_message to lead', () => {
+  const prompt = buildFixPrompt({
+    bug,
+    record: { bugs: [] },
+    worktree: 'D:\\work\\repo\\.dsh-git-bugfix\\worktrees\\bug-1003',
+    branch: 'bugfix/bug-1003',
+    baseSha: 'a'.repeat(40),
+    baseBranch: 'main',
+    skill: null,
+    verify: false,
+  })
+  assert.match(prompt, /禁止调用 `send_message`/)
+})

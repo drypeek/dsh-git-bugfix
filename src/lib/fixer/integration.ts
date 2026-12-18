@@ -623,8 +623,8 @@ export async function runResolveMergeWithAi(
     '2. 如果遇到无法判断业务语义取舍的复杂冲突，不要瞎猜，保持文件原样并把 status 报为 `needs_confirmation`，在 `detail` 里写明疑问。',
     '3. 不要执行 `git commit`、`git push`、`git merge --abort` 或 `git cherry-pick --abort`。',
     caps.outputSchema
-      ? '4. 完成后必须调用 `structured_output` 上报结果（status 为 `fixed` / `needs_confirmation` / `failed`）。'
-      : '4. 完成后在回复末尾附带 ```json {"status":"fixed","cause":"...","change":"...","summary":"...","detail":"...","files":[]} ``` 结果块。',
+      ? '4. 严禁调用 `send_message` 向 `lead`/主对话发消息；完成后必须调用 `structured_output` 上报结果（status 为 `fixed` / `needs_confirmation` / `failed`）。'
+      : '4. 严禁调用 `send_message` 向 `lead`/主对话发消息；完成后在回复末尾附带 ```json {"status":"fixed","cause":"...","change":"...","summary":"...","detail":"...","files":[]} ``` 结果块。',
   ].filter(Boolean)
 
   const controller = new AbortController()
