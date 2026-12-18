@@ -104,6 +104,6 @@ export interface ClientState {
   repoBrief?: { text?: string; generatedAt?: number } | null
   model?: { provider: string; model: string } | null
   counts?: Record<string, number>
-  batch?: { running: boolean; done?: number; total?: number; finishedAt?: number }
+  batch?: { running: boolean; activeKeys?: string[]; done?: number; total?: number; finishedAt?: number }
   bugs?: ClientBug[]
 }

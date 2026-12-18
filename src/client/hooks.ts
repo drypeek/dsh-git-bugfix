@@ -85,6 +85,7 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
   const data = snap.data
   const active = data !== null && (
     data.batch?.running === true
+    || (data.batch?.activeKeys?.length ?? 0) > 0
     || (data.counts?.preparing ?? 0) + (data.counts?.running ?? 0) > 0
     || data.merge?.aiResolving === true
   )

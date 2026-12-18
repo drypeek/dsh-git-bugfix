@@ -92,3 +92,24 @@ test('A to B to A invalidates a pending action even if the final session ID matc
   assert.equal(view.busy, false)
   assert.equal(view.snap.data.marker, 'fresh')
 })
+
+test('polling stays active while batch.activeKeys is non-empty during autoApply', async () => {
+  const { render, requests, timers } = await harness()
+  render()
+  requests.shift().reply({
+    batch: { running: false, activeKeys: ['bug-1'] },
+    counts: { preparing: 0, running: 0, done: 1 },
+  })
+  await flush()
+  render()
+  assert.equal(timers.size, 1)
+  const [poll] = timers.keys()
+  poll()
+  requests.shift().reply({
+    batch: { running: false, activeKeys: [] },
+    counts: { preparing: 0, running: 0, applied: 1 },
+  })
+  await flush()
+  render()
+  assert.equal(timers.size, 0)
+})
