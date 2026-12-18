@@ -23,16 +23,19 @@ export async function checkTip(record: RepoRecord, branch: string, dir: string):
 }
 
 export async function deleteOwnedBranch(record: RepoRecord, branch: string): Promise<{ ok: true }> {
-  const sha = record.ownedBranches?.[branch]
-  if (!managedName.test(branch) || !sha) throw new Error('无法确认分支归属，跳过删除')
-  if ((await listWorktrees(record.root)).some(w => w.branch === branch)) throw new Error('分支仍在工作区中使用')
+  if (!managedName.test(branch)) throw new Error('无法确认分支归属，跳过删除')
   const head = await branchHead(record.root, branch)
-  if (head) {
-    if (head.sha !== sha) throw new Error('分支已被修改，跳过删除')
-    // Compare-and-delete so a commit added between inspection and removal is preserved.
-    const result = await git({ cwd: record.root, args: ['update-ref', '-d', 'refs/heads/' + branch, sha] })
-    if (result.code !== 0) throw new Error(result.stderr || '删除分支失败')
+  if (!head) {
+    if (record.ownedBranches) delete record.ownedBranches[branch]
+    return { ok: true }
   }
-  delete record.ownedBranches[branch]
+  const sha = record.ownedBranches?.[branch]
+  if (!sha) throw new Error('无法确认分支归属，跳过删除')
+  if ((await listWorktrees(record.root)).some(w => w.branch === branch)) throw new Error('分支仍在工作区中使用')
+  if (head.sha !== sha) throw new Error('分支已被修改，跳过删除')
+  // Compare-and-delete so a commit added between inspection and removal is preserved.
+  const result = await git({ cwd: record.root, args: ['update-ref', '-d', 'refs/heads/' + branch, sha] })
+  if (result.code !== 0) throw new Error(result.stderr || '删除分支失败')
+  delete record.ownedBranches![branch]
   return { ok: true }
 }

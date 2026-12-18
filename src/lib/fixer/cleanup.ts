@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { readdir, rmdir } from 'node:fs/promises'
+import { readdir, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
 import { assertManagedWorktree, listWorktrees, removeWorktree } from '../git.js'
@@ -86,12 +86,17 @@ export async function safeRemoveWorktree(record: any, worktreePath: string, bran
     recordCleanupWarning(record, { path: worktreePath, branch, reason: '路径不在插件受管目录内，已跳过删除' })
     return false
   }
+  const canCleanPartiallyRemoved = Boolean(branch && record.ownedBranches?.[branch]) && !existsSync(path.join(verified, '.git'))
   let lastError = ''
   for (const waitMs of [0, 150, 300]) {
     if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
     try {
-      // Without a Git registration only an empty directory tree is safe to remove.
-      await removeEmptyDirTree(verified)
+      if (canCleanPartiallyRemoved) {
+        await rm(verified, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })
+      } else {
+        // Without a Git registration or prior owned-branch removal, only an empty directory tree is safe to remove.
+        await removeEmptyDirTree(verified)
+      }
       lastError = ''
       break
     } catch (err) {

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { lstat, open, realpath } from 'node:fs/promises'
+import { lstat, open, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { resolvePluginPath } from '../paths.js'
 import { git } from './exec.js'
@@ -162,6 +162,17 @@ export async function removeWorktree(root: string, worktreePath: string, signal?
   const result = await git({ cwd: root, args: ['worktree', 'remove', '--force', target], signal, timeoutMs: 120000 })
   // Never bypass Git's refusal (e.g. locked worktree) with recursive rm or global prune.
   if (result.code === 0 && !existsSync(target)) return { ok: true, message: '' }
+  if (existsSync(target) && !existsSync(path.join(target, '.git'))) {
+    const stillRegistered = (await listWorktrees(root, signal)).some(entry => path.relative(entry.path, target) === '')
+    if (!stillRegistered) {
+      try {
+        await rm(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })
+        if (!existsSync(target)) return { ok: true, message: '' }
+      } catch {
+        // Fall through to return Git/filesystem failure below.
+      }
+    }
+  }
   return { ok: false, message: result.stderr.trim() || result.stdout.trim() || '工作区仍被占用，无法自动删除' }
 }
 

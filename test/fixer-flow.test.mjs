@@ -2187,6 +2187,14 @@ test('cleanup respects Git worktree locks and preserves unregistered nonempty di
     await mkdir(join(emptyTree, 'Wpf', 'bin'), { recursive: true })
     assert.equal(await fixer.safeRemoveWorktree(record, emptyTree), true)
     assert.equal(existsSync(emptyTree), false)
+    const partialOwned = join(repo.path, '.dsh-git-bugfix', 'branches', 'bugfix-20261218-091136')
+    await mkdir(join(partialOwned, 'Wpf', '.vs'), { recursive: true })
+    await writeFile(join(partialOwned, 'Wpf', '.vs', 'cache.bin'), 'leftover')
+    record.ownedBranches ??= {}
+    record.ownedBranches['bugfix/20261218-091136'] = 'a'.repeat(40)
+    assert.equal(await fixer.safeRemoveWorktree(record, partialOwned, 'bugfix/20261218-091136'), true)
+    assert.equal(existsSync(partialOwned), false)
+    assert.equal(await fixer.safeDeleteBranch(record, 'bugfix/bug-2383-e91e6b', ''), true)
   } finally {
     await repo.remove()
   }
