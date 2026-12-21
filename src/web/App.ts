@@ -45,6 +45,9 @@ export function App() {
   const [browseParent, setBrowseParent] = useState('')
   const [browseEntries, setBrowseEntries] = useState<DirectoryEntry[]>([])
   const [modalError, setModalError] = useState('')
+  const [stopped, setStopped] = useState(false)
+  const [quitConfirm, setQuitConfirm] = useState(false)
+  const [quitError, setQuitError] = useState('')
 
   const t: TranslateFn = useCallback((key: string) => {
     const dict = (lang === 'zh' ? zh : en) as Record<string, string>
@@ -99,6 +102,39 @@ export function App() {
     void loadWorkspaces()
     void loadEngines()
   }, [loadWorkspaces, loadEngines])
+
+  useEffect(() => {
+    if (stopped || typeof EventSource === 'undefined') return undefined
+    const source = new EventSource('/api/dsh-git-bugfix/events')
+    return () => {
+      source.close()
+    }
+  }, [stopped])
+
+  const quitServer = useCallback(async (force = false) => {
+    setQuitError('')
+    try {
+      const res = await fetch('/api/dsh-git-bugfix/shutdown', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ force }),
+      })
+      const data = await res.json().catch(() => null)
+      if (data?.ok === true && data.shuttingDown === true) {
+        setQuitConfirm(false)
+        setStopped(true)
+        return
+      }
+      if (data?.code === 'active-fixes') {
+        setQuitConfirm(true)
+        setQuitError(data.error ?? '')
+        return
+      }
+      setQuitError(data?.error ?? `HTTP ${res.status}`)
+    } catch (error) {
+      setQuitError(error instanceof Error ? error.message : String(error))
+    }
+  }, [])
 
   useEffect(() => {
     if (activeRoot === '') {
@@ -204,6 +240,17 @@ export function App() {
     selector({ byId: sessionId !== '' ? { [sessionId]: { cwd: activeRoot } } : {} })
   ), [sessionId, activeRoot])
 
+  if (stopped) {
+    return h('div', { className: 'sw-stopped' },
+      h('div', { style: { fontSize: '18px', fontWeight: 600, color: '#111827' } },
+        lang === 'zh' ? '本地服务已停止' : 'Local server stopped',
+      ),
+      h('div', { style: { fontSize: '13px', color: '#6b7280' } },
+        lang === 'zh' ? '现在可以直接关闭此窗口或标签页。' : 'You can safely close this window or tab now.',
+      ),
+    )
+  }
+
   return h('div', { className: 'sw-shell', 'data-ns': NS },
     h('aside', { className: 'sw-sidebar' },
       h('div', { className: 'sw-brand' },
@@ -270,6 +317,29 @@ export function App() {
           onClick: (event: any) => void removeWorkspace(ws.root, event),
         }, '×'),
         )),
+      ),
+      h('div', { className: 'sw-sidebar-foot' },
+        quitConfirm
+          ? h('div', { className: 'sw-quit-confirm' },
+              h('div', { className: 'sw-err' },
+                quitError || (lang === 'zh' ? '当前有缺陷正在修复中，确认退出吗？' : 'Fixes are running. Force quit?'),
+              ),
+              h('div', { style: { display: 'flex', gap: '6px' } },
+                h('button', { type: 'button', className: 'sw-quit-btn sw-quit-btn--danger', onClick: () => void quitServer(true) },
+                  lang === 'zh' ? '强制退出' : 'Force quit',
+                ),
+                h('button', { type: 'button', className: 'sw-secondary-btn', onClick: () => { setQuitConfirm(false); setQuitError('') } },
+                  lang === 'zh' ? '取消' : 'Cancel',
+                ),
+              ),
+            )
+          : h('button', {
+              type: 'button',
+              className: 'sw-quit-btn',
+              title: lang === 'zh' ? '关闭全部页面 15 秒后也会自动退出' : 'Also stops automatically 15s after all pages close',
+              onClick: () => void quitServer(false),
+            }, lang === 'zh' ? '退出服务' : 'Quit Server'),
+        !quitConfirm && quitError !== '' && h('div', { className: 'sw-err' }, quitError),
       ),
     ),
     h('main', { className: 'sw-main' },

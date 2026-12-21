@@ -107,3 +107,40 @@ test('standalone server enforces token auth and serves workspaces, engines, web.
     await repo.remove()
   }
 })
+
+test('standalone server supports explicit /shutdown and SSE idle auto-shutdown', async () => {
+  let explicitCalled = false
+  const s1 = await createStandaloneServer({
+    port: 0,
+    onShutdown: () => { explicitCalled = true },
+  })
+  const base1 = `http://${s1.host}:${s1.port}`
+  const r1 = await fetch(`${base1}/api/dsh-git-bugfix/shutdown`, {
+    method: 'POST',
+    headers: { 'x-bugfix-token': s1.token, 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  const j1 = await r1.json()
+  assert.equal(j1.ok, true)
+  assert.equal(j1.shuttingDown, true)
+  await new Promise(resolve => setTimeout(resolve, 250))
+  assert.equal(explicitCalled, true)
+
+  let idleCalled = false
+  const s2 = await createStandaloneServer({
+    port: 0,
+    autoShutdownMs: 120,
+    onShutdown: () => { idleCalled = true },
+  })
+  const base2 = `http://${s2.host}:${s2.port}`
+  const controller = new AbortController()
+  const sseRes = await fetch(`${base2}/api/dsh-git-bugfix/events`, {
+    headers: { 'x-bugfix-token': s2.token },
+    signal: controller.signal,
+  })
+  assert.equal(sseRes.status, 200)
+  assert.match(sseRes.headers.get('content-type') ?? '', /text\/event-stream/)
+  controller.abort()
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.equal(idleCalled, true)
+})

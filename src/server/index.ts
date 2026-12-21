@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { detectCliEngines } from '../lib/cli-agents/adapters.js'
 import { createStandaloneContext } from '../lib/cli-agents/context.js'
 import { Fixer, FixerError } from '../lib/fixer.js'
+import { hasActiveFixes } from '../lib/fixer/runtime.js'
 import { createFixerRoutes, jsonResponse } from '../lib/http-routes.js'
 import { RepoStore } from '../lib/state.js'
 import { createWorkspaceStore } from './workspaces.js'
@@ -19,6 +20,9 @@ export interface StandaloneServerOptions {
   initialCwd?: string
   webBundlePath?: string
   registryPath?: string
+  fallbackToRandomPort?: boolean
+  autoShutdownMs?: number
+  onShutdown?: () => void
 }
 
 export interface StandaloneServerHandle {
@@ -87,7 +91,7 @@ function htmlPage(): string {
     '<head>',
     '  <meta charset="utf-8" />',
     '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
-    '  <title>Git Bugfix Workbench</title>',
+    '  <title>AI 缺陷自动修复台</title>',
     '</head>',
     '<body>',
     '  <div id="root"></div>',
@@ -98,9 +102,40 @@ function htmlPage(): string {
   ].join('\n')
 }
 
+async function listenWithFallback(
+  server: http.Server,
+  host: string,
+  requestedPort: number,
+  fallbackToRandomPort: boolean,
+): Promise<number> {
+  const tryListen = (port: number) => new Promise<number>((resolve, reject) => {
+    const onError = (err: NodeJS.ErrnoException) => {
+      server.removeListener('listening', onListening)
+      reject(err)
+    }
+    const onListening = () => {
+      server.removeListener('error', onError)
+      const addr = server.address()
+      resolve(typeof addr === 'object' && addr !== null ? addr.port : port)
+    }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen(port, host)
+  })
+  try {
+    return await tryListen(requestedPort)
+  } catch (err) {
+    if (fallbackToRandomPort && requestedPort > 0 && (err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+      return await tryListen(0)
+    }
+    throw err
+  }
+}
+
 export async function createStandaloneServer(options: StandaloneServerOptions = {}): Promise<StandaloneServerHandle> {
   const host = options.host ?? '127.0.0.1'
   const requestedPort = options.port ?? 0
+  const autoShutdownMs = options.autoShutdownMs ?? 0
   const token = randomBytes(24).toString('hex')
   const workspaces = createWorkspaceStore(options.registryPath)
   const defaultBundle = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web.js')
@@ -121,7 +156,65 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
   const routes = createFixerRoutes(fixer, logger)
   const routeMap = new Map(routes.map(entry => [`${entry.method} ${entry.path}`, entry]))
 
+  let activeClients = 0
+  const sseResponses = new Set<ServerResponse>()
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  let startupTimer: ReturnType<typeof setTimeout> | undefined
+  let shuttingDown = false
   let actualPort = requestedPort
+
+  const hasAnyActiveWork = (): boolean => {
+    for (const record of store.records.values()) {
+      if (hasActiveFixes(record as any) || record.batch?.running === true || record.merge?.aiResolving === true) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const clearTimers = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer)
+      idleTimer = undefined
+    }
+    if (startupTimer !== undefined) {
+      clearTimeout(startupTimer)
+      startupTimer = undefined
+    }
+  }
+
+  const closeServer = () => new Promise<void>(resolve => {
+    clearTimers()
+    for (const sse of sseResponses) {
+      try { sse.end() } catch { /* ignore */ }
+    }
+    sseResponses.clear()
+    server.close(() => resolve())
+  })
+
+  const triggerShutdown = () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    void closeServer().then(() => {
+      options.onShutdown?.()
+    })
+  }
+
+  const scheduleIdleShutdown = (delayMs: number) => {
+    if (shuttingDown || autoShutdownMs <= 0) return
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined
+      if (shuttingDown || activeClients > 0) return
+      if (hasAnyActiveWork()) {
+        scheduleIdleShutdown(5000)
+        return
+      }
+      triggerShutdown()
+    }, delayMs)
+    idleTimer.unref?.()
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       if (!allowedHost(req.headers.host, actualPort)) {
@@ -165,6 +258,48 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
         const script = await readFile(webBundlePath, 'utf8')
         res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' })
         res.end(script)
+        return
+      }
+
+      if (method === 'GET' && pathname === '/api/dsh-git-bugfix/events') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+        })
+        res.write(': connected\n\n')
+        activeClients += 1
+        clearTimers()
+        sseResponses.add(res)
+        const ping = setInterval(() => {
+          try { res.write(': ping\n\n') } catch { /* ignore */ }
+        }, 15_000)
+        ping.unref?.()
+        req.once('close', () => {
+          clearInterval(ping)
+          sseResponses.delete(res)
+          activeClients = Math.max(0, activeClients - 1)
+          if (activeClients === 0 && autoShutdownMs > 0 && !shuttingDown) {
+            scheduleIdleShutdown(autoShutdownMs)
+          }
+        })
+        return
+      }
+
+      if (method === 'POST' && pathname === '/api/dsh-git-bugfix/shutdown') {
+        const raw = await readNodeBody(req)
+        const body = raw.length > 0 ? JSON.parse(raw.toString('utf8')) : {}
+        if (hasAnyActiveWork() && body?.force !== true) {
+          await sendWebResponse(res, jsonResponse({
+            ok: false,
+            code: 'active-fixes',
+            active: true,
+            error: '当前有缺陷正在修复中，确认要强制退出服务吗？',
+          }))
+          return
+        }
+        await sendWebResponse(res, jsonResponse({ ok: true, shuttingDown: true }))
+        setTimeout(() => triggerShutdown(), 120).unref?.()
         return
       }
 
@@ -235,15 +370,14 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
     }
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(requestedPort, host, () => {
-      server.removeListener('error', reject)
-      const addr = server.address()
-      actualPort = typeof addr === 'object' && addr !== null ? addr.port : requestedPort
-      resolve()
-    })
-  })
+  actualPort = await listenWithFallback(server, host, requestedPort, options.fallbackToRandomPort === true)
+  if (autoShutdownMs > 0) {
+    startupTimer = setTimeout(() => {
+      startupTimer = undefined
+      if (activeClients === 0 && !shuttingDown) scheduleIdleShutdown(0)
+    }, Math.max(autoShutdownMs * 3, 45_000))
+    startupTimer.unref?.()
+  }
 
   const url = `http://${host}:${actualPort}/?token=${token}`
   return {
@@ -252,6 +386,9 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
     port: actualPort,
     token,
     url,
-    close: () => new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve()))),
+    close: async () => {
+      shuttingDown = true
+      await closeServer()
+    },
   }
 }
