@@ -46,7 +46,9 @@ test('parseCliOutput extracts final text from opencode, codex, agy, and claude J
   assert.equal(parseCliOutput('codex', codexStream), 'codex result')
 
   const agyStream = [
-    JSON.stringify({ type: 'message', role: 'assistant', content: 'agy result' }),
+    JSON.stringify({ type: 'message', role: 'user', content: 'ignore me' }),
+    JSON.stringify({ type: 'message', role: 'assistant', content: 'agy ' }),
+    JSON.stringify({ type: 'message', role: 'assistant', content: 'result' }),
   ].join('\n')
   assert.equal(parseCliOutput('agy', agyStream), 'agy result')
 
@@ -59,7 +61,7 @@ test('parseCliOutput extracts final text from opencode, codex, agy, and claude J
   assert.equal(parseCliOutput('codex', 'plain fallback output'), 'plain fallback output')
 })
 
-test('standalone server enforces token auth and serves workspaces, engines, web.js, and state', async () => {
+test('standalone server enforces token auth, redirects to clean URL, blocks cross-port CSRF, and handles malformed cookies', async () => {
   const repo = await makeRepo('standalone-server')
   const regDir = await mkdtemp(path.join(os.tmpdir(), 'bf-reg-'))
   const registryPath = path.join(regDir, 'workspaces.json')
@@ -74,13 +76,26 @@ test('standalone server enforces token auth and serves workspaces, engines, web.
     const unauth = await fetch(`${base}/api/dsh-git-bugfix/workspaces`)
     assert.equal(unauth.status, 401)
 
-    const rootRes = await fetch(handle.url)
-    assert.equal(rootRes.status, 200)
-    const setCookie = rootRes.headers.get('set-cookie') ?? ''
+    const loginRes = await fetch(handle.url, { redirect: 'manual' })
+    assert.equal(loginRes.status, 302)
+    assert.equal(loginRes.headers.get('location'), '/')
+    const setCookie = loginRes.headers.get('set-cookie') ?? ''
     assert.match(setCookie, /bf_token=/)
     const cookie = setCookie.split(';')[0]
+
+    // Malformed unrelated cookie on localhost must not cause HTTP 500.
+    const rootRes = await fetch(`${base}/`, { headers: { cookie: `broken=%E0%A4%A; ${cookie}` } })
+    assert.equal(rootRes.status, 200)
     const html = await rootRes.text()
     assert.match(html, /\/assets\/web\.js/)
+
+    // Cross-port CSRF POST must be rejected with 403.
+    const csrfRes = await fetch(`${base}/api/dsh-git-bugfix/shutdown`, {
+      method: 'POST',
+      headers: { cookie, origin: 'http://127.0.0.1:5173', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    assert.equal(csrfRes.status, 403)
 
     const webRes = await fetch(`${base}/assets/web.js`, { headers: { cookie } })
     assert.equal(webRes.status, 200)

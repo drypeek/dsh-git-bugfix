@@ -14,6 +14,8 @@ export interface SettingsPanelProps {
   incomplete: boolean
 }
 
+const VALID_PROVIDERS = new Set(['spawn', 'opencode', 'codex', 'agy', 'claude'])
+
 export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRefreshBrief, onCreateShortcut, incomplete }: SettingsPanelProps) {
   const settings: NonNullable<ClientState['settings']> = state.settings ?? {
     parallel: 1,
@@ -41,7 +43,7 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
     autoApply: settings.autoApply !== false,
     verify: settings.verify === true,
     diagnoseMode: settings.diagnoseMode === 'thorough' ? 'thorough' : 'ask_first',
-    subagentProvider: settings.subagentProvider === 'codex' ? 'codex' : 'spawn',
+    subagentProvider: VALID_PROVIDERS.has(settings.subagentProvider) ? settings.subagentProvider : 'spawn',
     parallel: String(settings.parallel ?? 1),
     skillPath: settings.skillPath ?? '',
   }))
@@ -53,7 +55,7 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
       autoApply: settings.autoApply !== false,
       verify: settings.verify === true,
       diagnoseMode: settings.diagnoseMode === 'thorough' ? 'thorough' : 'ask_first',
-      subagentProvider: settings.subagentProvider === 'codex' ? 'codex' : 'spawn',
+      subagentProvider: VALID_PROVIDERS.has(settings.subagentProvider) ? settings.subagentProvider : 'spawn',
       parallel: String(settings.parallel ?? 1),
       skillPath: settings.skillPath ?? '',
     })

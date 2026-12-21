@@ -1,6 +1,6 @@
 {
   "name": "dsh-git-bugfix",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/drypeek/dsh-git-bugfix.git"
@@ -13,7 +13,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Batch AI bug-fix workbench for DeepSeek Harness: import Excel/CSV, text, or screenshots; fix each defect in an isolated local Git worktree with DSH or Codex CLI, live progress, diagnose-first Q&A, and AI conflict resolution — 100% local, zero remote push.",
+  "description": "Local Git worktree bug-fix workbench for DSH and standalone Web: import Excel/CSV, text, or screenshots, run OpenCode/Codex/Antigravity/Claude CLIs in isolated worktrees, review diffs, resolve conflicts, and merge locally with no remote push.",
   "type": "module",
   "bin": {
     "git-bugfix": "./dist/cli.js",

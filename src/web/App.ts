@@ -3,7 +3,7 @@ import { createView } from '../client/components/WorkbenchView.js'
 import { NS } from '../client/constants.js'
 import { en } from '../client/i18n/en.js'
 import { zh } from '../client/i18n/zh.js'
-import { h, useCallback, useEffect, useMemo, useState } from '../client/react.js'
+import { h, useCallback, useEffect, useMemo, useRef, useState } from '../client/react.js'
 import type { ClientPluginContext, TranslateFn } from '../client/types.js'
 
 interface WorkspaceEntry {
@@ -33,26 +33,30 @@ interface OpenDiffTab {
 
 export function App() {
   const [lang, setLang] = useState<'zh' | 'en'>(() => (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en'))
+  const langRef = useRef<'zh' | 'en'>(lang)
+  langRef.current = lang
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([])
   const [activeRoot, setActiveRoot] = useState('')
   const [engines, setEngines] = useState<EngineInfo[]>([])
   const [selectedEngine, setSelectedEngine] = useState('')
-  const [engineSync, setEngineSync] = useState(0)
   const [engineBusy, setEngineBusy] = useState(false)
+  const [engineError, setEngineError] = useState('')
   const [diffTab, setDiffTab] = useState<OpenDiffTab | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [pathInput, setPathInput] = useState('')
   const [browseParent, setBrowseParent] = useState('')
+  const [browseCanGoUp, setBrowseCanGoUp] = useState(false)
   const [browseEntries, setBrowseEntries] = useState<DirectoryEntry[]>([])
   const [modalError, setModalError] = useState('')
   const [stopped, setStopped] = useState(false)
   const [quitConfirm, setQuitConfirm] = useState(false)
   const [quitError, setQuitError] = useState('')
 
+  // Stable translator reference so toggling EN/中 never unmounts Workbench/DiffPane.
   const t: TranslateFn = useCallback((key: string) => {
-    const dict = (lang === 'zh' ? zh : en) as Record<string, string>
+    const dict = (langRef.current === 'zh' ? zh : en) as Record<string, string>
     return dict[key] ?? (en as Record<string, string>)[key] ?? key
-  }, [lang])
+  }, [])
 
   const webCtx: ClientPluginContext = useMemo(() => ({
     locale: {
@@ -79,22 +83,30 @@ export function App() {
   const DiffPane = useMemo(() => createDiffView(t), [t])
 
   const loadWorkspaces = useCallback(async () => {
-    const res = await fetch('/api/dsh-git-bugfix/workspaces')
-    const data = await res.json().catch(() => null)
-    if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
-      setWorkspaces(data.workspaces)
-      setActiveRoot(prev => {
-        if (prev !== '' && data.workspaces.some((w: WorkspaceEntry) => w.root === prev)) return prev
-        return data.workspaces[0]?.root ?? ''
-      })
+    try {
+      const res = await fetch('/api/dsh-git-bugfix/workspaces')
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
+        setWorkspaces(data.workspaces)
+        setActiveRoot(prev => {
+          if (prev !== '' && data.workspaces.some((w: WorkspaceEntry) => w.root === prev)) return prev
+          return data.workspaces[0]?.root ?? ''
+        })
+      }
+    } catch {
+      // Best-effort initial load.
     }
   }, [])
 
   const loadEngines = useCallback(async () => {
-    const res = await fetch('/api/dsh-git-bugfix/engines')
-    const data = await res.json().catch(() => null)
-    if (res.ok && data?.ok === true && Array.isArray(data.engines)) {
-      setEngines(data.engines)
+    try {
+      const res = await fetch('/api/dsh-git-bugfix/engines')
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.ok === true && Array.isArray(data.engines)) {
+        setEngines(data.engines)
+      }
+    } catch {
+      // Best-effort initial load.
     }
   }, [])
 
@@ -106,7 +118,13 @@ export function App() {
   useEffect(() => {
     if (stopped || typeof EventSource === 'undefined') return undefined
     const source = new EventSource('/api/dsh-git-bugfix/events')
+    const onShutdown = () => {
+      source.close()
+      setStopped(true)
+    }
+    source.addEventListener('shutdown', onShutdown)
     return () => {
+      source.removeEventListener('shutdown', onShutdown)
       source.close()
     }
   }, [stopped])
@@ -165,6 +183,8 @@ export function App() {
   }, [activeRoot, engines])
 
   const selectEngine = useCallback(async (engineId: string) => {
+    const previous = selectedEngine
+    setEngineError('')
     setSelectedEngine(engineId)
     if (activeRoot === '') return
     setEngineBusy(true)
@@ -175,23 +195,35 @@ export function App() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId: sid, cwd: activeRoot, subagentProvider: engineId }),
       })
-      if (res.ok) setEngineSync(prev => prev + 1)
+      const data = await res.json().catch(() => null)
+      if (!res.ok || data?.ok !== true) {
+        setSelectedEngine(previous)
+        setEngineError(data?.error ?? `HTTP ${res.status}`)
+      }
+    } catch (error) {
+      setSelectedEngine(previous)
+      setEngineError(error instanceof Error ? error.message : String(error))
     } finally {
       setEngineBusy(false)
     }
-  }, [activeRoot])
+  }, [activeRoot, selectedEngine])
 
   const browse = useCallback(async (dirPath: string) => {
     setModalError('')
-    const res = await fetch(`/api/dsh-git-bugfix/workspaces/browse?path=${encodeURIComponent(dirPath)}`)
-    const data = await res.json().catch(() => null)
-    if (!res.ok || data?.ok !== true) {
-      setModalError(data?.error ?? `HTTP ${res.status}`)
-      return
+    try {
+      const res = await fetch(`/api/dsh-git-bugfix/workspaces/browse?path=${encodeURIComponent(dirPath)}`)
+      const data = await res.json().catch(() => null)
+      if (!res.ok || data?.ok !== true) {
+        setModalError(data?.error ?? `HTTP ${res.status}`)
+        return
+      }
+      setPathInput(data.current ?? '')
+      setBrowseParent(data.parent ?? '')
+      setBrowseCanGoUp(data.canGoUp === true)
+      setBrowseEntries(Array.isArray(data.entries) ? data.entries : [])
+    } catch (error) {
+      setModalError(error instanceof Error ? error.message : String(error))
     }
-    setPathInput(data.current ?? '')
-    setBrowseParent(data.parent ?? '')
-    setBrowseEntries(Array.isArray(data.entries) ? data.entries : [])
   }, [])
 
   const openAddModal = useCallback(() => {
@@ -202,36 +234,44 @@ export function App() {
 
   const addWorkspace = useCallback(async (targetPath: string) => {
     setModalError('')
-    const res = await fetch('/api/dsh-git-bugfix/workspaces/add', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ path: targetPath }),
-    })
-    const data = await res.json().catch(() => null)
-    if (!res.ok || data?.ok !== true) {
-      setModalError(data?.error ?? `HTTP ${res.status}`)
-      return
+    try {
+      const res = await fetch('/api/dsh-git-bugfix/workspaces/add', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: targetPath }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || data?.ok !== true) {
+        setModalError(data?.error ?? `HTTP ${res.status}`)
+        return
+      }
+      setWorkspaces(data.workspaces ?? [])
+      if (data.workspace?.root) {
+        setActiveRoot(data.workspace.root)
+        setDiffTab(null)
+      }
+      setAddOpen(false)
+    } catch (error) {
+      setModalError(error instanceof Error ? error.message : String(error))
     }
-    setWorkspaces(data.workspaces ?? [])
-    if (data.workspace?.root) {
-      setActiveRoot(data.workspace.root)
-      setDiffTab(null)
-    }
-    setAddOpen(false)
   }, [])
 
   const removeWorkspace = useCallback(async (root: string, event: any) => {
     event.stopPropagation()
-    const res = await fetch('/api/dsh-git-bugfix/workspaces/remove', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ root }),
-    })
-    const data = await res.json().catch(() => null)
-    if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
-      setWorkspaces(data.workspaces)
-      setActiveRoot(prev => (prev === root ? (data.workspaces[0]?.root ?? '') : prev))
-      if (activeRoot === root) setDiffTab(null)
+    try {
+      const res = await fetch('/api/dsh-git-bugfix/workspaces/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ root }),
+      })
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
+        setWorkspaces(data.workspaces)
+        setActiveRoot(prev => (prev === root ? (data.workspaces[0]?.root ?? '') : prev))
+        if (activeRoot === root) setDiffTab(null)
+      }
+    } catch {
+      // Ignore transient network failure.
     }
   }, [activeRoot])
 
@@ -290,6 +330,7 @@ export function App() {
             )
           }),
         ),
+        engineError !== '' && h('div', { className: 'sw-err', style: { marginTop: '4px' } }, engineError),
       ),
       h('div', { className: 'sw-section-head' },
         h('span', null, lang === 'zh' ? '项目仓库' : 'Repositories'),
@@ -355,7 +396,7 @@ export function App() {
             ),
           )
         : h('div', { className: 'sw-workbench' },
-            h(Workbench, { key: `${activeRoot}:${engineSync}`, sessionId, useSessions }),
+            h(Workbench, { key: activeRoot, sessionId, useSessions }),
           ),
       diffTab !== null && h('aside', { className: 'sw-diff-pane' },
         h('div', { className: 'sw-diff-head' },
@@ -397,7 +438,7 @@ export function App() {
           ),
           modalError !== '' && h('div', { className: 'sw-err' }, modalError),
           h('div', { className: 'sw-dir-list' },
-            browseParent !== '' && h('div', { className: 'sw-dir-row', onClick: () => void browse(browseParent) },
+            browseCanGoUp && h('div', { className: 'sw-dir-row', onClick: () => void browse(browseParent) },
               h('span', null, '⬆ ..'),
             ),
             browseEntries.map(entry => h('div', {

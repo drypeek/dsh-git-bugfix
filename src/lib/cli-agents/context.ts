@@ -68,14 +68,17 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
           return {
             stopReason: 'aborted',
             output: [],
+            diagnostic: res.error ?? '已停止',
             error: { code: 'ABORTED', message: res.error ?? '已停止' },
           }
         }
         if (res.stopReason === 'error') {
+          const message = res.error ?? `${engine} 执行失败`
           return {
             stopReason: 'error',
             output: res.text ? [{ type: 'text', text: res.text }] : [],
-            error: { code: 'CLI_ERROR', message: res.error ?? `${engine} 执行失败` },
+            diagnostic: message,
+            error: { code: 'CLI_ERROR', message },
           }
         }
         return {

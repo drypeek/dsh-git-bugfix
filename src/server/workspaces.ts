@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -36,7 +37,7 @@ async function readEntries(registryPath: string): Promise<WorkspaceEntry[]> {
 async function writeEntries(registryPath: string, entries: WorkspaceEntry[]): Promise<void> {
   const dir = path.dirname(registryPath)
   await mkdir(dir, { recursive: true })
-  const tmp = `${registryPath}.${process.pid}.${Date.now()}.tmp`
+  const tmp = `${registryPath}.${process.pid}.${randomUUID()}.tmp`
   try {
     await writeFile(tmp, JSON.stringify({ version: 1, workspaces: entries }, null, 2), 'utf8')
     await rename(tmp, registryPath)
@@ -47,96 +48,122 @@ async function writeEntries(registryPath: string, entries: WorkspaceEntry[]): Pr
 }
 
 export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
-  return {
-    async list(): Promise<WorkspaceEntry[]> {
-      const entries = await readEntries(registryPath)
-      const enriched = await Promise.all(entries.map(async entry => {
-        if (!existsSync(entry.root)) {
-          return { ...entry, branch: '' }
-        }
-        try {
-          const info = await resolveRepo(entry.root)
-          if (!info) return { ...entry, branch: '' }
-          return { ...entry, root: info.root, name: path.basename(info.root), branch: info.branch }
-        } catch {
-          return { ...entry, branch: '' }
-        }
-      }))
-      return enriched
-    },
+  let writeChain: Promise<unknown> = Promise.resolve()
+  const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = writeChain.then(fn, fn)
+    writeChain = next.catch(() => {})
+    return next
+  }
 
-    async add(inputPath: string): Promise<{ workspace: WorkspaceEntry; workspaces: WorkspaceEntry[] }> {
-      const trimmed = typeof inputPath === 'string' ? inputPath.trim() : ''
-      if (trimmed === '') throw new FixerError('invalid-path', '请输入有效的 Git 仓库路径')
-      const resolved = path.resolve(trimmed)
-      if (!existsSync(resolved)) throw new FixerError('not-found', `目录不存在：${resolved}`)
-      let info
+  const list = async (): Promise<WorkspaceEntry[]> => {
+    const entries = await readEntries(registryPath)
+    return Promise.all(entries.map(async entry => {
+      if (!existsSync(entry.root)) {
+        return { ...entry, branch: '' }
+      }
       try {
-        info = await resolveRepo(resolved)
+        const info = await resolveRepo(entry.root)
+        if (!info) return { ...entry, branch: '' }
+        return { ...entry, root: info.root, name: path.basename(info.root), branch: info.branch }
       } catch {
-        throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
+        return { ...entry, branch: '' }
       }
-      if (!info) throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
-      const entries = await readEntries(registryPath)
-      const norm = path.resolve(info.root).toLowerCase()
-      const existing = entries.find(item => path.resolve(item.root).toLowerCase() === norm)
-      const workspace: WorkspaceEntry = {
-        root: info.root,
-        name: path.basename(info.root),
-        branch: info.branch,
-        addedAt: existing?.addedAt ?? Date.now(),
-      }
-      const next = existing
-        ? entries.map(item => (path.resolve(item.root).toLowerCase() === norm ? workspace : item))
-        : [...entries, workspace]
-      await writeEntries(registryPath, next)
-      return { workspace, workspaces: await this.list() }
-    },
+    }))
+  }
 
-    async remove(root: string): Promise<WorkspaceEntry[]> {
-      const norm = path.resolve(root).toLowerCase()
-      const entries = await readEntries(registryPath)
-      const next = entries.filter(item => path.resolve(item.root).toLowerCase() !== norm)
-      await writeEntries(registryPath, next)
-      return this.list()
-    },
-
-    async browse(inputPath = ''): Promise<{ current: string; parent: string; entries: DirectoryEntry[] }> {
-      const trimmed = inputPath.trim()
-      if (trimmed === '') {
-        if (process.platform === 'win32') {
-          const drives: DirectoryEntry[] = []
-          for (let code = 65; code <= 90; code += 1) {
-            const drive = `${String.fromCharCode(code)}:\\`
-            if (existsSync(drive)) {
-              drives.push({ name: drive, path: drive, isGit: existsSync(path.join(drive, '.git')) })
-            }
+  const browse = async (inputPath = ''): Promise<{ current: string; parent: string; canGoUp: boolean; entries: DirectoryEntry[] }> => {
+    let trimmed = inputPath.trim()
+    if (trimmed === '') {
+      if (process.platform === 'win32') {
+        const drives: DirectoryEntry[] = []
+        for (let code = 65; code <= 90; code += 1) {
+          const drive = `${String.fromCharCode(code)}:\\`
+          if (existsSync(drive)) {
+            drives.push({ name: drive, path: drive, isGit: existsSync(path.join(drive, '.git')) })
           }
-          return { current: '', parent: '', entries: drives }
         }
-        return this.browse('/')
+        return { current: '', parent: '', canGoUp: false, entries: drives }
       }
-      const target = path.resolve(trimmed)
-      if (!existsSync(target)) throw new FixerError('not-found', `目录不存在：${target}`)
-      const dirents = await readdir(target, { withFileTypes: true })
-      const entries: DirectoryEntry[] = []
-      for (const dirent of dirents) {
-        if (!dirent.isDirectory()) continue
-        if (dirent.name.startsWith('.') && dirent.name !== '.dsh-git-bugfix') continue
-        const full = path.join(target, dirent.name)
-        entries.push({
-          name: dirent.name,
-          path: full,
-          isGit: existsSync(path.join(full, '.git')),
-        })
-      }
-      entries.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name))
-      const parent = path.dirname(target)
-      return {
-        current: target,
-        parent: parent === target ? '' : parent,
-        entries: entries.slice(0, 200),
-      }
+      return browse('/')
+    }
+    if (process.platform === 'win32' && /^[a-zA-Z]:$/.test(trimmed)) {
+      trimmed = `${trimmed}\\`
+    }
+    const target = path.resolve(trimmed)
+    if (!existsSync(target)) throw new FixerError('not-found', `目录不存在：${target}`)
+    let dirents
+    try {
+      dirents = await readdir(target, { withFileTypes: true })
+    } catch (error) {
+      throw new FixerError('read-failed', `无法读取目录：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const entries: DirectoryEntry[] = []
+    for (const dirent of dirents) {
+      if (!dirent.isDirectory()) continue
+      if (dirent.name.startsWith('.') && dirent.name !== '.dsh-git-bugfix') continue
+      const full = path.join(target, dirent.name)
+      entries.push({
+        name: dirent.name,
+        path: full,
+        isGit: existsSync(path.join(full, '.git')),
+      })
+    }
+    entries.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name))
+    const parent = path.dirname(target)
+    const isDriveRoot = parent === target
+    return {
+      current: target,
+      parent: isDriveRoot ? '' : parent,
+      canGoUp: process.platform === 'win32' ? true : !isDriveRoot,
+      entries: entries.slice(0, 200),
+    }
+  }
+
+  return {
+    list,
+
+    add(inputPath: string): Promise<{ workspace: WorkspaceEntry; workspaces: WorkspaceEntry[] }> {
+      return runSerialized(async () => {
+        const trimmed = typeof inputPath === 'string' ? inputPath.trim() : ''
+        if (trimmed === '') throw new FixerError('invalid-path', '请输入有效的 Git 仓库路径')
+        const resolved = path.resolve(trimmed)
+        if (!existsSync(resolved)) throw new FixerError('not-found', `目录不存在：${resolved}`)
+        let info
+        try {
+          info = await resolveRepo(resolved)
+        } catch {
+          throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
+        }
+        if (!info) throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
+        const entries = await readEntries(registryPath)
+        const norm = path.resolve(info.root).toLowerCase()
+        const existing = entries.find(item => path.resolve(item.root).toLowerCase() === norm)
+        const workspace: WorkspaceEntry = {
+          root: info.root,
+          name: path.basename(info.root),
+          branch: info.branch,
+          addedAt: existing?.addedAt ?? Date.now(),
+        }
+        const next = existing
+          ? entries.map(item => (path.resolve(item.root).toLowerCase() === norm ? workspace : item))
+          : [...entries, workspace]
+        await writeEntries(registryPath, next)
+        return { workspace, workspaces: await list() }
+      })
     },
+
+    remove(root: string): Promise<WorkspaceEntry[]> {
+      return runSerialized(async () => {
+        const trimmed = typeof root === 'string' ? root.trim() : ''
+        if (trimmed === '') return list()
+        const norm = path.resolve(trimmed).toLowerCase()
+        const entries = await readEntries(registryPath)
+        const next = entries.filter(item => path.resolve(item.root).toLowerCase() !== norm)
+        await writeEntries(registryPath, next)
+        return list()
+      })
+    },
+
+    browse,
   }
 }

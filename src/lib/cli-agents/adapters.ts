@@ -139,19 +139,14 @@ export function parseCliOutput(engine: CliEngineId, stdout: string): string {
     const ev = jsonLines[i]
     if (typeof ev?.result === 'string' && ev.result.trim() !== '') return ev.result.trim()
     if (typeof ev?.response === 'string' && ev.response.trim() !== '') return ev.response.trim()
-    if (typeof ev?.text === 'string' && (ev.type === 'message' || ev.type === 'result' || ev.role === 'assistant')) {
-      if (ev.text.trim() !== '') return ev.text.trim()
-    }
-    if (ev?.role === 'assistant' || ev?.type === 'message') {
-      const text = collectTextFromContent(ev.content ?? ev.parts)
-      if (text.trim() !== '') return text.trim()
-    }
+    if (ev?.type === 'result' && typeof ev.text === 'string' && ev.text.trim() !== '') return ev.text.trim()
   }
   const streamedParts: string[] = []
   for (const ev of jsonLines) {
-    if (ev?.type === 'message' && ev.role === 'assistant' && typeof ev.content === 'string') {
-      streamedParts.push(ev.content)
-    } else if (ev?.type === 'content' && typeof ev.delta === 'string') {
+    if (ev?.role === 'assistant' || (ev?.type === 'message' && ev?.role === 'assistant')) {
+      const chunk = typeof ev.text === 'string' ? ev.text : collectTextFromContent(ev.content ?? ev.parts)
+      if (chunk !== '') streamedParts.push(chunk)
+    } else if (ev?.type === 'content' && typeof ev.delta === 'string' && ev.delta !== '') {
       streamedParts.push(ev.delta)
     }
   }

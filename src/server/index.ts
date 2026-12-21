@@ -42,7 +42,11 @@ function parseCookies(header: string | undefined): Record<string, string> {
     if (idx <= 0) continue
     const key = part.slice(0, idx).trim()
     const value = part.slice(idx + 1).trim()
-    result[key] = decodeURIComponent(value)
+    try {
+      result[key] = decodeURIComponent(value)
+    } catch {
+      result[key] = value
+    }
   }
   return result
 }
@@ -57,9 +61,15 @@ function tokenMatches(candidate: string, expected: string): boolean {
 }
 
 function allowedHost(hostHeader: string | undefined, port: number): boolean {
-  if (!hostHeader) return true
+  if (!hostHeader) return false
   const lower = hostHeader.toLowerCase()
   return lower === `127.0.0.1:${port}` || lower === `localhost:${port}`
+}
+
+function allowedOrigin(originHeader: string | undefined, port: number): boolean {
+  if (!originHeader) return true
+  const lower = originHeader.toLowerCase()
+  return lower === `http://127.0.0.1:${port}` || lower === `http://localhost:${port}`
 }
 
 async function readNodeBody(req: IncomingMessage): Promise<Buffer> {
@@ -172,6 +182,18 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
     return false
   }
 
+  const abortAllActiveWork = () => {
+    for (const record of store.records.values()) {
+      const runtime = (record as any).runtime
+      if (runtime?.active instanceof Map) {
+        for (const entry of runtime.active.values()) {
+          try { entry?.controller?.abort?.(new Error('服务已退出')) } catch { /* ignore */ }
+          try { void entry?.activation?.dispose?.()?.catch?.(() => {}) } catch { /* ignore */ }
+        }
+      }
+    }
+  }
+
   const clearTimers = () => {
     if (idleTimer !== undefined) {
       clearTimeout(idleTimer)
@@ -185,11 +207,16 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
 
   const closeServer = () => new Promise<void>(resolve => {
     clearTimers()
+    abortAllActiveWork()
     for (const sse of sseResponses) {
-      try { sse.end() } catch { /* ignore */ }
+      try {
+        sse.write('event: shutdown\ndata: {}\n\n')
+        sse.end()
+      } catch { /* ignore */ }
     }
     sseResponses.clear()
     server.close(() => resolve())
+    server.closeAllConnections?.()
   })
 
   const triggerShutdown = () => {
@@ -229,7 +256,10 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       const queryToken = parsedUrl.searchParams.get('token') ?? ''
       const headerToken = typeof req.headers['x-bugfix-token'] === 'string' ? req.headers['x-bugfix-token'] : ''
       const cookieToken = cookies[COOKIE_NAME] ?? ''
-      const authed = tokenMatches(queryToken, token) || tokenMatches(headerToken, token) || tokenMatches(cookieToken, token)
+      const hasQueryToken = tokenMatches(queryToken, token)
+      const hasHeaderToken = tokenMatches(headerToken, token)
+      const hasCookieToken = tokenMatches(cookieToken, token)
+      const authed = hasQueryToken || hasHeaderToken || hasCookieToken
 
       if (method === 'GET' && pathname === '/') {
         if (!authed) {
@@ -237,14 +267,19 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
           res.end('Unauthorized: open the URL printed by git-bugfix CLI (including ?token=...).')
           return
         }
-        const headers: Record<string, string> = {
+        if (hasQueryToken) {
+          res.writeHead(302, {
+            location: '/',
+            'set-cookie': `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`,
+            'cache-control': 'no-store',
+          })
+          res.end()
+          return
+        }
+        res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
-        }
-        if (tokenMatches(queryToken, token)) {
-          headers['set-cookie'] = `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`
-        }
-        res.writeHead(200, headers)
+        })
         res.end(htmlPage())
         return
       }
@@ -252,6 +287,20 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       if (!authed) {
         await sendWebResponse(res, jsonResponse({ ok: false, code: 'unauthorized', error: '未授权访问' }, 401))
         return
+      }
+
+      // Guard cookie-authenticated state-changing requests against cross-port localhost CSRF.
+      if (method === 'POST') {
+        const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+        const fetchSite = typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'] : undefined
+        if (!allowedOrigin(origin, actualPort)) {
+          await sendWebResponse(res, jsonResponse({ ok: false, code: 'forbidden-origin', error: 'Forbidden origin' }, 403))
+          return
+        }
+        if (!origin && !hasHeaderToken && fetchSite !== undefined && fetchSite !== 'same-origin') {
+          await sendWebResponse(res, jsonResponse({ ok: false, code: 'forbidden-origin', error: 'Forbidden cross-site request' }, 403))
+          return
+        }
       }
 
       if (method === 'GET' && pathname === '/assets/web.js') {

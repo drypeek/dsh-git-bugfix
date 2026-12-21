@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+- **独立本地 Web 工作台**：新增 `git-bugfix` / `dsh-git-bugfix` CLI 入口（支持 `npx dsh-git-bugfix`、`npm install -g dsh-git-bugfix`、`--app` 独立应用窗口和 `git-bugfix shortcut` 桌面快捷方式）。复用现有 `Fixer`、工作台和 Diff 视图，左侧提供多仓库列表与本地目录浏览，仓库记录保存在 `~/.dsh-git-bugfix/workspaces.json`。
+- **多 AI CLI 引擎**：支持按 `OpenCode`、`Codex`、`Antigravity`（`agy`）、`Claude` 顺序自动探测和切换本机 CLI，无需 DSH 宿主即可运行；终端提示支持跟随系统语言切换中英文（也可通过 `--lang zh|en` 指定）。
+- **低侵入生命周期**：CLI 启动后自动释放终端，默认绑定 `127.0.0.1:3890`（占用时顺延随机端口）；通过 SSE 心跳在关闭全部页面 15 秒后自动退出（修复进行中会等待任务结束），左侧栏底部提供「退出服务」按钮；DSH 设置面板新增「创建独立工作台桌面快捷方式」按钮。
+- **审查修复与安全加固**：
+  - 修复 `SettingsPanel` 保存设置时将 `opencode` / `agy` / `claude` 重置回 `spawn` 的问题，并修复工作台标题栏仅显示 `codex` 徽章的问题。
+  - 修复独立 CLI 运行失败时 `stderr` / 超时 / 启动报错未写入 `diagnostic` 导致错误原因丢失的问题。
+  - Windows 上改为先用 `where.exe` 解析命令并以 `shell: false` 调用（消除 `DEP0190` 警告与参数转义问题），输出流启用 UTF-8 解码，并在停止/超时后加兜底结算计时器。
+  - 修复 `parseCliOutput('agy', ...)` 流式分片截断问题；强化本地服务 `Host` / `Origin` / `Sec-Fetch-Site` 跨端口 CSRF 防护、`decodeURIComponent` 异常处理、Token 登录后 `302` 重定向去除地址栏 Token，以及退出时中止运行中子进程。
+  - `shortcut` 改为通过 `WScript.Shell.SpecialFolders('Desktop')` 兼容 OneDrive 桌面重定向；目录浏览支持从盘符根目录返回驱动器列表、兼容 `C:` 路径并捕获无权限目录异常；`workspaces.json` 写入改为串行+随机临时名。
+
 ## 0.5.0
 
 - **Modular TypeScript Architecture**: Migrated host (`src/index.ts`, `src/lib/*`) and browser UI (`src/client/*`) to strict modular TypeScript compiled to `dist/index.js` and `dist/client.js`, with automated `npm run verify:package` tarball load verification in CI and release workflows.

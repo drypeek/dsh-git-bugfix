@@ -355,10 +355,10 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
         h('div', { className: 'bf-row bf-row--tight' },
           h('span', { className: 'bf-title' }, t('page.title')),
           repo !== undefined && h('code', { className: 'bf-code', title: repo.root }, repo.detached ? t('repo.detached') : `${repo.branch} @ ${repo.headShort}`),
-          settings?.subagentProvider === 'codex'
+          settings?.subagentProvider && settings.subagentProvider !== 'spawn'
             ? h('span', { className: 'bf-muted' },
                 ` · ${t('settings.subagentProvider')} `,
-                h('code', { className: 'bf-code', title: t('settings.subagentProviderHint') }, 'codex'),
+                h('code', { className: 'bf-code', title: t('settings.subagentProviderHint') }, settings.subagentProvider),
               )
             : (model !== null && model !== undefined && h('span', { className: 'bf-muted' },
                 ` · ${t('model.label')} `,

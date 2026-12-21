@@ -14,27 +14,108 @@ export function killProcessTree(child: ChildProcess): void {
     return
   }
   try {
-    child.kill('SIGTERM')
+    process.kill(-pid, 'SIGTERM')
   } catch {
-    // Ignore already exited process.
+    try { child.kill('SIGTERM') } catch { /* ignore */ }
   }
   const forceTimer = setTimeout(() => {
     try {
-      child.kill('SIGKILL')
+      process.kill(-pid, 'SIGKILL')
     } catch {
-      // Ignore already exited process.
+      try { child.kill('SIGKILL') } catch { /* ignore */ }
     }
   }, 1500)
   forceTimer.unref?.()
 }
 
+function quoteCmdArg(value: string): string {
+  if (value === '') return '""'
+  if (/^[\w.\-/:=@]+$/.test(value)) return value
+  return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
+}
+
+async function resolveWindowsSpawn(command: string, args: string[]): Promise<{ file: string; args: string[]; windowsVerbatimArguments?: boolean } | null> {
+  const located = await runRaw('where.exe', [command], 3000)
+  if (located.code !== 0) return null
+  const lines = located.stdout
+    .split(/\r?\n/)
+    .map(item => item.trim())
+    .filter(Boolean)
+  if (lines.length === 0) return null
+  const exe = lines.find(item => item.toLowerCase().endsWith('.exe'))
+  if (exe) return { file: exe, args }
+  const shim = lines.find(item => /\.(cmd|bat)$/i.test(item)) ?? lines[0]
+  if (/\.(cmd|bat)$/i.test(shim)) {
+    const comspec = process.env.ComSpec || 'cmd.exe'
+    const cmdLine = [quoteCmdArg(shim), ...args.map(quoteCmdArg)].join(' ')
+    return {
+      file: comspec,
+      args: ['/d', '/s', '/c', `"${cmdLine}"`],
+      windowsVerbatimArguments: true,
+    }
+  }
+  return { file: shim, args }
+}
+
+function runRaw(
+  file: string,
+  args: string[],
+  timeoutMs: number,
+  windowsVerbatimArguments = false,
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise(resolve => {
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (code: number) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (killTimer !== undefined) clearTimeout(killTimer)
+      resolve({ code, stdout, stderr })
+    }
+    const child = spawn(file, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: true,
+      windowsVerbatimArguments,
+      detached: process.platform !== 'win32',
+    })
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    const timer = setTimeout(() => {
+      killProcessTree(child)
+      killTimer = setTimeout(() => finish(124), 1500)
+      killTimer.unref?.()
+    }, timeoutMs)
+    child.stdout?.on('data', chunk => {
+      if (stdout.length < 4096) stdout += chunk
+    })
+    child.stderr?.on('data', chunk => {
+      if (stderr.length < 4096) stderr += chunk
+    })
+    child.on('error', () => finish(1))
+    child.on('close', code => finish(code ?? 1))
+  })
+}
+
 export async function probeCommand(command: string, timeoutMs = 3000): Promise<{ available: boolean; version: string }> {
-  const locator = process.platform === 'win32' ? 'where' : 'which'
-  const found = await runSimple(locator, [command], timeoutMs)
+  if (process.platform === 'win32') {
+    const resolved = await resolveWindowsSpawn(command, ['--version'])
+    if (!resolved) return { available: false, version: '' }
+    const versionRun = await runRaw(resolved.file, resolved.args, timeoutMs, resolved.windowsVerbatimArguments === true)
+    const line = `${versionRun.stdout}\n${versionRun.stderr}`
+      .split(/\r?\n/)
+      .map(item => item.trim())
+      .find(Boolean) ?? ''
+    return { available: true, version: line.slice(0, 80) }
+  }
+  const found = await runRaw('which', [command], timeoutMs)
   if (found.code !== 0 || found.stdout.trim() === '') {
     return { available: false, version: '' }
   }
-  const versionRun = await runSimple(command, ['--version'], timeoutMs, process.platform === 'win32')
+  const versionRun = await runRaw(command, ['--version'], timeoutMs)
   const line = `${versionRun.stdout}\n${versionRun.stderr}`
     .split(/\r?\n/)
     .map(item => item.trim())
@@ -42,43 +123,7 @@ export async function probeCommand(command: string, timeoutMs = 3000): Promise<{
   return { available: true, version: line.slice(0, 80) }
 }
 
-function runSimple(
-  command: string,
-  args: string[],
-  timeoutMs: number,
-  useShell = false,
-): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise(resolve => {
-    let stdout = ''
-    let stderr = ''
-    let settled = false
-    const finish = (code: number) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({ code, stdout, stderr })
-    }
-    const child = spawn(command, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: useShell,
-      windowsHide: true,
-    })
-    const timer = setTimeout(() => {
-      killProcessTree(child)
-      finish(124)
-    }, timeoutMs)
-    child.stdout?.on('data', chunk => {
-      if (stdout.length < 4096) stdout += chunk.toString('utf8')
-    })
-    child.stderr?.on('data', chunk => {
-      if (stderr.length < 4096) stderr += chunk.toString('utf8')
-    })
-    child.on('error', () => finish(1))
-    child.on('close', code => finish(code ?? 1))
-  })
-}
-
-export function runCliProcess({
+export async function runCliProcess({
   command,
   args,
   cwd,
@@ -93,24 +138,42 @@ export function runCliProcess({
   signal?: AbortSignal
   timeoutMs?: number
 }): Promise<{ code: number; stdout: string; stderr: string; aborted: boolean; timedOut: boolean; spawnError?: string }> {
-  return new Promise(resolve => {
-    if (signal?.aborted) {
-      resolve({ code: 130, stdout: '', stderr: '', aborted: true, timedOut: false })
-      return
+  if (signal?.aborted) {
+    return { code: 130, stdout: '', stderr: '', aborted: true, timedOut: false }
+  }
+  let file = command
+  let finalArgs = args
+  let windowsVerbatimArguments = false
+  if (process.platform === 'win32') {
+    const resolved = await resolveWindowsSpawn(command, args)
+    if (!resolved) {
+      return { code: 1, stdout: '', stderr: '', aborted: false, timedOut: false, spawnError: `command not found in PATH: ${command}` }
     }
+    file = resolved.file
+    finalArgs = resolved.args
+    windowsVerbatimArguments = resolved.windowsVerbatimArguments === true
+  }
+
+  return new Promise(resolve => {
     let stdout = ''
     let stderr = ''
     let aborted = false
     let timedOut = false
     let settled = false
-    const child = spawn(command, args, {
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
+    const child = spawn(file, finalArgs, {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
-      shell: process.platform === 'win32',
+      shell: false,
       windowsHide: true,
+      windowsVerbatimArguments,
+      detached: process.platform !== 'win32',
     })
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
     const cleanup = () => {
       clearTimeout(timer)
+      if (settleTimer !== undefined) clearTimeout(settleTimer)
       if (signal) signal.removeEventListener('abort', onAbort)
     }
     const finish = (code: number, spawnError?: string) => {
@@ -119,21 +182,28 @@ export function runCliProcess({
       cleanup()
       resolve({ code, stdout, stderr, aborted, timedOut, spawnError })
     }
+    const forceStop = (exitCode: number) => {
+      killProcessTree(child)
+      if (settleTimer === undefined) {
+        settleTimer = setTimeout(() => finish(exitCode), 3000)
+        settleTimer.unref?.()
+      }
+    }
     const onAbort = () => {
       aborted = true
-      killProcessTree(child)
+      forceStop(130)
     }
     const timer = setTimeout(() => {
       timedOut = true
-      killProcessTree(child)
+      forceStop(124)
     }, timeoutMs)
     if (signal) signal.addEventListener('abort', onAbort, { once: true })
 
     child.stdout?.on('data', chunk => {
-      if (stdout.length < MAX_OUTPUT_BYTES) stdout += chunk.toString('utf8')
+      if (stdout.length < MAX_OUTPUT_BYTES) stdout += chunk
     })
     child.stderr?.on('data', chunk => {
-      if (stderr.length < MAX_OUTPUT_BYTES) stderr += chunk.toString('utf8')
+      if (stderr.length < MAX_OUTPUT_BYTES) stderr += chunk
     })
     child.stdin?.on('error', () => {})
     child.on('error', error => finish(1, error.message))
