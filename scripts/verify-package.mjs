@@ -50,7 +50,10 @@ try {
     return react
   })
   if (typeof client?.apply !== 'function') throw new Error('packed client factory did not return a plugin')
-  console.log('packed package contains loadable server and browser entries')
+  for (const rel of ['dist/cli.js', 'dist/web.js']) {
+    if (!existsSync(join(temp, 'package', rel))) throw new Error(`packed package missing ${rel}`)
+  }
+  console.log('packed package contains loadable server, browser, cli, and web entries')
 } finally {
   await rm(temp, { recursive: true, force: true })
 }

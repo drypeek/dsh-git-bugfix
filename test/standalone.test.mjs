@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { buildCliInvocation, parseCliOutput } from '../dist/lib/cli-agents/adapters.js'
+import { createStandaloneServer } from '../dist/server/index.js'
+import { makeRepo } from './helpers.mjs'
+
+test('buildCliInvocation configures claude, codex, and gemini CLIs', () => {
+  const claude = buildCliInvocation('claude', { prompt: 'fix bug' })
+  assert.equal(claude.command, 'claude')
+  assert.ok(claude.args.includes('stream-json'))
+  assert.equal(claude.stdinText, 'fix bug')
+
+  const codex = buildCliInvocation('codex', { prompt: 'fix bug' })
+  assert.equal(codex.command, 'codex')
+  assert.ok(codex.args.includes('exec'))
+  assert.equal(codex.stdinText, 'fix bug')
+
+  const gemini = buildCliInvocation('gemini', { prompt: 'fix bug' })
+  assert.equal(gemini.command, 'gemini')
+  assert.ok(gemini.args.includes('stream-json'))
+  assert.equal(gemini.stdinText, 'fix bug')
+})
+
+test('parseCliOutput extracts final text from claude, codex, and gemini JSON streams', () => {
+  const claudeStream = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'result', result: 'done ```json\n{"status":"fixed"}\n```' }),
+  ].join('\n')
+  assert.equal(parseCliOutput('claude', claudeStream), 'done ```json\n{"status":"fixed"}\n```')
+
+  const codexStream = [
+    JSON.stringify({ type: 'thread.started' }),
+    JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'codex result' } }),
+  ].join('\n')
+  assert.equal(parseCliOutput('codex', codexStream), 'codex result')
+
+  const geminiStream = [
+    JSON.stringify({ type: 'message', role: 'assistant', content: 'gemini result' }),
+  ].join('\n')
+  assert.equal(parseCliOutput('gemini', geminiStream), 'gemini result')
+
+  assert.equal(parseCliOutput('codex', 'plain fallback output'), 'plain fallback output')
+})
+
+test('standalone server enforces token auth and serves workspaces, engines, web.js, and state', async () => {
+  const repo = await makeRepo('standalone-server')
+  const regDir = await mkdtemp(path.join(os.tmpdir(), 'bf-reg-'))
+  const registryPath = path.join(regDir, 'workspaces.json')
+  const handle = await createStandaloneServer({
+    port: 0,
+    initialCwd: repo.path,
+    registryPath,
+  })
+  try {
+    const base = `http://${handle.host}:${handle.port}`
+
+    const unauth = await fetch(`${base}/api/dsh-git-bugfix/workspaces`)
+    assert.equal(unauth.status, 401)
+
+    const rootRes = await fetch(handle.url)
+    assert.equal(rootRes.status, 200)
+    const setCookie = rootRes.headers.get('set-cookie') ?? ''
+    assert.match(setCookie, /bf_token=/)
+    const cookie = setCookie.split(';')[0]
+    const html = await rootRes.text()
+    assert.match(html, /\/assets\/web\.js/)
+
+    const webRes = await fetch(`${base}/assets/web.js`, { headers: { cookie } })
+    assert.equal(webRes.status, 200)
+    assert.ok((await webRes.text()).length > 1000)
+
+    const enginesRes = await fetch(`${base}/api/dsh-git-bugfix/engines`, { headers: { cookie } })
+    assert.equal(enginesRes.status, 200)
+    const enginesJson = await enginesRes.json()
+    assert.equal(enginesJson.ok, true)
+    assert.deepEqual(enginesJson.engines.map(e => e.id), ['claude', 'codex', 'gemini'])
+
+    const wsRes = await fetch(`${base}/api/dsh-git-bugfix/workspaces`, { headers: { cookie } })
+    const wsJson = await wsRes.json()
+    assert.equal(wsJson.ok, true)
+    assert.equal(wsJson.workspaces.length, 1)
+    assert.equal(wsJson.workspaces[0].root.toLowerCase(), repo.path.toLowerCase())
+
+    const stateRes = await fetch(
+      `${base}/api/dsh-git-bugfix/state?sessionId=${encodeURIComponent(`standalone:${repo.path}`)}&cwd=${encodeURIComponent(repo.path)}`,
+      { headers: { cookie } },
+    )
+    assert.equal(stateRes.status, 200)
+    const stateJson = await stateRes.json()
+    assert.equal(stateJson.ok, true)
+    assert.equal(stateJson.state.repo.root.toLowerCase(), repo.path.toLowerCase())
+
+    const delRes = await fetch(`${base}/api/dsh-git-bugfix/workspaces/remove`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ root: repo.path }),
+    })
+    const delJson = await delRes.json()
+    assert.equal(delJson.ok, true)
+    assert.equal(delJson.workspaces.length, 0)
+  } finally {
+    await handle.close()
+    await rm(regDir, { recursive: true, force: true })
+    await repo.remove()
+  }
+})

@@ -1,0 +1,142 @@
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { FixerError } from '../lib/errors.js'
+import { resolveRepo } from '../lib/git.js'
+
+export interface WorkspaceEntry {
+  root: string
+  name: string
+  branch: string
+  addedAt: number
+}
+
+export interface DirectoryEntry {
+  name: string
+  path: string
+  isGit: boolean
+}
+
+function defaultRegistryPath(): string {
+  return path.join(os.homedir(), '.dsh-git-bugfix', 'workspaces.json')
+}
+
+async function readEntries(registryPath: string): Promise<WorkspaceEntry[]> {
+  try {
+    const raw = await readFile(registryPath, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed?.workspaces)) return []
+    return parsed.workspaces.filter((item: any) => item && typeof item.root === 'string' && item.root.trim() !== '')
+  } catch {
+    return []
+  }
+}
+
+async function writeEntries(registryPath: string, entries: WorkspaceEntry[]): Promise<void> {
+  const dir = path.dirname(registryPath)
+  await mkdir(dir, { recursive: true })
+  const tmp = `${registryPath}.${process.pid}.${Date.now()}.tmp`
+  try {
+    await writeFile(tmp, JSON.stringify({ version: 1, workspaces: entries }, null, 2), 'utf8')
+    await rename(tmp, registryPath)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
+  return {
+    async list(): Promise<WorkspaceEntry[]> {
+      const entries = await readEntries(registryPath)
+      const enriched = await Promise.all(entries.map(async entry => {
+        if (!existsSync(entry.root)) {
+          return { ...entry, branch: '' }
+        }
+        try {
+          const info = await resolveRepo(entry.root)
+          if (!info) return { ...entry, branch: '' }
+          return { ...entry, root: info.root, name: path.basename(info.root), branch: info.branch }
+        } catch {
+          return { ...entry, branch: '' }
+        }
+      }))
+      return enriched
+    },
+
+    async add(inputPath: string): Promise<{ workspace: WorkspaceEntry; workspaces: WorkspaceEntry[] }> {
+      const trimmed = typeof inputPath === 'string' ? inputPath.trim() : ''
+      if (trimmed === '') throw new FixerError('invalid-path', '请输入有效的 Git 仓库路径')
+      const resolved = path.resolve(trimmed)
+      if (!existsSync(resolved)) throw new FixerError('not-found', `目录不存在：${resolved}`)
+      let info
+      try {
+        info = await resolveRepo(resolved)
+      } catch {
+        throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
+      }
+      if (!info) throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
+      const entries = await readEntries(registryPath)
+      const norm = path.resolve(info.root).toLowerCase()
+      const existing = entries.find(item => path.resolve(item.root).toLowerCase() === norm)
+      const workspace: WorkspaceEntry = {
+        root: info.root,
+        name: path.basename(info.root),
+        branch: info.branch,
+        addedAt: existing?.addedAt ?? Date.now(),
+      }
+      const next = existing
+        ? entries.map(item => (path.resolve(item.root).toLowerCase() === norm ? workspace : item))
+        : [...entries, workspace]
+      await writeEntries(registryPath, next)
+      return { workspace, workspaces: await this.list() }
+    },
+
+    async remove(root: string): Promise<WorkspaceEntry[]> {
+      const norm = path.resolve(root).toLowerCase()
+      const entries = await readEntries(registryPath)
+      const next = entries.filter(item => path.resolve(item.root).toLowerCase() !== norm)
+      await writeEntries(registryPath, next)
+      return this.list()
+    },
+
+    async browse(inputPath = ''): Promise<{ current: string; parent: string; entries: DirectoryEntry[] }> {
+      const trimmed = inputPath.trim()
+      if (trimmed === '') {
+        if (process.platform === 'win32') {
+          const drives: DirectoryEntry[] = []
+          for (let code = 65; code <= 90; code += 1) {
+            const drive = `${String.fromCharCode(code)}:\\`
+            if (existsSync(drive)) {
+              drives.push({ name: drive, path: drive, isGit: existsSync(path.join(drive, '.git')) })
+            }
+          }
+          return { current: '', parent: '', entries: drives }
+        }
+        return this.browse('/')
+      }
+      const target = path.resolve(trimmed)
+      if (!existsSync(target)) throw new FixerError('not-found', `目录不存在：${target}`)
+      const dirents = await readdir(target, { withFileTypes: true })
+      const entries: DirectoryEntry[] = []
+      for (const dirent of dirents) {
+        if (!dirent.isDirectory()) continue
+        if (dirent.name.startsWith('.') && dirent.name !== '.dsh-git-bugfix') continue
+        const full = path.join(target, dirent.name)
+        entries.push({
+          name: dirent.name,
+          path: full,
+          isGit: existsSync(path.join(full, '.git')),
+        })
+      }
+      entries.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name))
+      const parent = path.dirname(target)
+      return {
+        current: target,
+        parent: parent === target ? '' : parent,
+        entries: entries.slice(0, 200),
+      }
+    },
+  }
+}

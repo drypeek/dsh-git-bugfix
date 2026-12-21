@@ -1,0 +1,286 @@
+import { createDiffView } from '../client/components/DiffView.js'
+import { createView } from '../client/components/WorkbenchView.js'
+import { NS } from '../client/constants.js'
+import { en } from '../client/i18n/en.js'
+import { zh } from '../client/i18n/zh.js'
+import { h, useCallback, useEffect, useMemo, useState } from '../client/react.js'
+import type { ClientPluginContext, TranslateFn } from '../client/types.js'
+
+interface WorkspaceEntry {
+  root: string
+  name: string
+  branch: string
+  addedAt: number
+}
+
+interface EngineInfo {
+  id: string
+  label: string
+  available: boolean
+  version: string
+}
+
+interface DirectoryEntry {
+  name: string
+  path: string
+  isGit: boolean
+}
+
+interface OpenDiffTab {
+  contentId: string
+  params: Record<string, string>
+}
+
+export function App() {
+  const [lang, setLang] = useState<'zh' | 'en'>(() => (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en'))
+  const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([])
+  const [activeRoot, setActiveRoot] = useState('')
+  const [engines, setEngines] = useState<EngineInfo[]>([])
+  const [diffTab, setDiffTab] = useState<OpenDiffTab | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  const [pathInput, setPathInput] = useState('')
+  const [browseParent, setBrowseParent] = useState('')
+  const [browseEntries, setBrowseEntries] = useState<DirectoryEntry[]>([])
+  const [modalError, setModalError] = useState('')
+
+  const t: TranslateFn = useCallback((key: string) => {
+    const dict = (lang === 'zh' ? zh : en) as Record<string, string>
+    return dict[key] ?? (en as Record<string, string>)[key] ?? key
+  }, [lang])
+
+  const webCtx: ClientPluginContext = useMemo(() => ({
+    locale: {
+      bind: () => t,
+      register: () => () => {},
+    },
+    effect: fn => { fn() },
+    slots: {
+      inject: () => () => {},
+      register: () => () => {},
+    },
+    sidebarRightTabs: {
+      register: () => () => {},
+    },
+    sidebarRight: {
+      openTab: (_kind: string, options: { params: Record<string, string> }) => {
+        const params = options?.params ?? {}
+        setDiffTab({ contentId: params.file ?? params.kind ?? 'diff', params })
+      },
+    },
+  }), [t])
+
+  const Workbench = useMemo(() => createView(t, webCtx), [t, webCtx])
+  const DiffPane = useMemo(() => createDiffView(t), [t])
+
+  const loadWorkspaces = useCallback(async () => {
+    const res = await fetch('/api/dsh-git-bugfix/workspaces')
+    const data = await res.json().catch(() => null)
+    if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
+      setWorkspaces(data.workspaces)
+      setActiveRoot(prev => {
+        if (prev !== '' && data.workspaces.some((w: WorkspaceEntry) => w.root === prev)) return prev
+        return data.workspaces[0]?.root ?? ''
+      })
+    }
+  }, [])
+
+  const loadEngines = useCallback(async () => {
+    const res = await fetch('/api/dsh-git-bugfix/engines')
+    const data = await res.json().catch(() => null)
+    if (res.ok && data?.ok === true && Array.isArray(data.engines)) {
+      setEngines(data.engines)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadWorkspaces()
+    void loadEngines()
+  }, [loadWorkspaces, loadEngines])
+
+  const browse = useCallback(async (dirPath: string) => {
+    setModalError('')
+    const res = await fetch(`/api/dsh-git-bugfix/workspaces/browse?path=${encodeURIComponent(dirPath)}`)
+    const data = await res.json().catch(() => null)
+    if (!res.ok || data?.ok !== true) {
+      setModalError(data?.error ?? `HTTP ${res.status}`)
+      return
+    }
+    setPathInput(data.current ?? '')
+    setBrowseParent(data.parent ?? '')
+    setBrowseEntries(Array.isArray(data.entries) ? data.entries : [])
+  }, [])
+
+  const openAddModal = useCallback(() => {
+    setAddOpen(true)
+    setModalError('')
+    void browse('')
+  }, [browse])
+
+  const addWorkspace = useCallback(async (targetPath: string) => {
+    setModalError('')
+    const res = await fetch('/api/dsh-git-bugfix/workspaces/add', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: targetPath }),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok || data?.ok !== true) {
+      setModalError(data?.error ?? `HTTP ${res.status}`)
+      return
+    }
+    setWorkspaces(data.workspaces ?? [])
+    if (data.workspace?.root) {
+      setActiveRoot(data.workspace.root)
+      setDiffTab(null)
+    }
+    setAddOpen(false)
+  }, [])
+
+  const removeWorkspace = useCallback(async (root: string, event: any) => {
+    event.stopPropagation()
+    const res = await fetch('/api/dsh-git-bugfix/workspaces/remove', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ root }),
+    })
+    const data = await res.json().catch(() => null)
+    if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
+      setWorkspaces(data.workspaces)
+      setActiveRoot(prev => (prev === root ? (data.workspaces[0]?.root ?? '') : prev))
+      if (activeRoot === root) setDiffTab(null)
+    }
+  }, [activeRoot])
+
+  const sessionId = activeRoot !== '' ? `standalone:${activeRoot}` : ''
+  const useSessions = useCallback((selector: (sessions: { byId: Record<string, { cwd?: string }> }) => string | undefined) => (
+    selector({ byId: sessionId !== '' ? { [sessionId]: { cwd: activeRoot } } : {} })
+  ), [sessionId, activeRoot])
+
+  return h('div', { className: 'sw-shell', 'data-ns': NS },
+    h('aside', { className: 'sw-sidebar' },
+      h('div', { className: 'sw-brand' },
+        h('span', { className: 'sw-brand-title' }, lang === 'zh' ? 'Bug 自动修复台' : 'Git Bugfix'),
+        h('button', {
+          type: 'button',
+          className: 'sw-lang-btn',
+          onClick: () => setLang(prev => (prev === 'zh' ? 'en' : 'zh')),
+        }, lang === 'zh' ? 'EN' : '中'),
+      ),
+      h('div', null,
+        h('div', { className: 'sw-section-head', style: { marginBottom: '6px' } },
+          h('span', null, lang === 'zh' ? 'AI CLI 引擎' : 'AI CLI Engines'),
+        ),
+        h('div', { className: 'sw-engines' },
+          engines.map(engine => h('span', {
+            key: engine.id,
+            className: `sw-engine-pill${engine.available ? ' sw-engine-pill--on' : ''}`,
+            title: engine.available ? `${engine.label} ${engine.version}` : `${engine.label} (${lang === 'zh' ? '未检测到' : 'not found'})`,
+          },
+          h('span', { className: 'sw-engine-dot' }),
+          engine.id === 'claude' ? 'Claude' : (engine.id === 'codex' ? 'Codex' : 'Gemini'),
+          )),
+        ),
+      ),
+      h('div', { className: 'sw-section-head' },
+        h('span', null, lang === 'zh' ? '项目仓库' : 'Repositories'),
+        h('button', { type: 'button', className: 'sw-add-btn', onClick: openAddModal }, lang === 'zh' ? '+ 添加' : '+ Add'),
+      ),
+      h('div', { className: 'sw-repo-list' },
+        workspaces.length === 0 && h('div', { className: 'sw-repo-sub', style: { padding: '8px 4px' } },
+          lang === 'zh' ? '尚未添加 Git 仓库，点击右上角「+ 添加」开始。' : 'No repositories yet. Click "+ Add" to select a Git repo.',
+        ),
+        workspaces.map(ws => h('div', {
+          key: ws.root,
+          className: `sw-repo-item${ws.root === activeRoot ? ' sw-repo-item--active' : ''}`,
+          title: ws.root,
+          onClick: () => {
+            setActiveRoot(ws.root)
+            setDiffTab(null)
+          },
+        },
+        h('div', { className: 'sw-repo-meta' },
+          h('div', { className: 'sw-repo-name' }, ws.name),
+          h('div', { className: 'sw-repo-sub' }, ws.branch || ws.root),
+        ),
+        h('button', {
+          type: 'button',
+          className: 'sw-repo-remove',
+          title: lang === 'zh' ? '从列表移除' : 'Remove from list',
+          onClick: (event: any) => void removeWorkspace(ws.root, event),
+        }, '×'),
+        )),
+      ),
+    ),
+    h('main', { className: 'sw-main' },
+      activeRoot === ''
+        ? h('div', { className: 'sw-empty', style: { flex: 1 } },
+            h('div', { style: { fontSize: '15px', fontWeight: 600, color: '#111827' } },
+              lang === 'zh' ? '请选择或添加一个本地 Git 仓库' : 'Select or add a local Git repository',
+            ),
+            h('button', { type: 'button', className: 'sw-primary-btn', onClick: openAddModal },
+              lang === 'zh' ? '+ 添加仓库' : '+ Add Repository',
+            ),
+          )
+        : h('div', { className: 'sw-workbench' },
+            h(Workbench, { sessionId, useSessions }),
+          ),
+      diffTab !== null && h('aside', { className: 'sw-diff-pane' },
+        h('div', { className: 'sw-diff-head' },
+          h('span', { className: 'sw-diff-file', title: diffTab.params.file ?? '' }, diffTab.params.file ?? 'Diff'),
+          h('button', { type: 'button', className: 'sw-secondary-btn', onClick: () => setDiffTab(null) },
+            lang === 'zh' ? '关闭' : 'Close',
+          ),
+        ),
+        h('div', { className: 'sw-diff-body' },
+          h(DiffPane, { useTabInfo: () => ({ tab: diffTab }) }),
+        ),
+      ),
+    ),
+    addOpen && h('div', { className: 'sw-modal-backdrop', onClick: () => setAddOpen(false) },
+      h('div', { className: 'sw-modal', onClick: (event: any) => event.stopPropagation() },
+        h('div', { className: 'sw-modal-head' },
+          h('span', null, lang === 'zh' ? '添加本地 Git 仓库' : 'Add Local Git Repository'),
+          h('button', { type: 'button', className: 'sw-secondary-btn', onClick: () => setAddOpen(false) },
+            lang === 'zh' ? '关闭' : 'Close',
+          ),
+        ),
+        h('div', { className: 'sw-modal-body' },
+          h('div', { className: 'sw-path-row' },
+            h('input', {
+              className: 'sw-input',
+              value: pathInput,
+              placeholder: lang === 'zh' ? '输入 Git 仓库本地路径…' : 'Enter local Git repository path...',
+              onChange: (event: any) => setPathInput(event.target.value),
+              onKeyDown: (event: any) => {
+                if (event.key === 'Enter' && pathInput.trim() !== '') void addWorkspace(pathInput)
+              },
+            }),
+            h('button', { type: 'button', className: 'sw-secondary-btn', onClick: () => void browse(pathInput) },
+              lang === 'zh' ? '浏览' : 'Browse',
+            ),
+            h('button', { type: 'button', className: 'sw-primary-btn', onClick: () => void addWorkspace(pathInput) },
+              lang === 'zh' ? '添加' : 'Add',
+            ),
+          ),
+          modalError !== '' && h('div', { className: 'sw-err' }, modalError),
+          h('div', { className: 'sw-dir-list' },
+            browseParent !== '' && h('div', { className: 'sw-dir-row', onClick: () => void browse(browseParent) },
+              h('span', null, '⬆ ..'),
+            ),
+            browseEntries.map(entry => h('div', {
+              key: entry.path,
+              className: 'sw-dir-row',
+              onClick: () => {
+                if (entry.isGit) void addWorkspace(entry.path)
+                else void browse(entry.path)
+              },
+            },
+            h('span', null, `${entry.isGit ? '📦' : '📁'} ${entry.name}`),
+            entry.isGit && h('span', { className: 'sw-git-badge' }, 'GIT'),
+            )),
+          ),
+        ),
+      ),
+    ),
+  )
+}
