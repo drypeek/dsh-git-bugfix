@@ -19,6 +19,7 @@ interface CliOptions {
   appMode: boolean
   foreground: boolean
   serve: boolean
+  shortcut: boolean
   readyFile: string
   cwd: string
   help: boolean
@@ -30,12 +31,14 @@ function parseArgs(argv: string[]): CliOptions {
   let appMode = false
   let foreground = false
   let serve = false
+  let shortcut = false
   let readyFile = ''
   let cwd = process.cwd()
   let help = false
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--help' || arg === '-h') help = true
+    else if (arg === 'shortcut' || arg === '--shortcut') shortcut = true
     else if (arg === '--no-open') noOpen = true
     else if (arg === '--app') appMode = true
     else if (arg === '--foreground' || arg === '-f') foreground = true
@@ -44,7 +47,36 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === '--port' && argv[i + 1]) port = Number(argv[++i]) || 0
     else if (arg === '--cwd' && argv[i + 1]) cwd = path.resolve(argv[++i])
   }
-  return { port, noOpen, appMode, foreground, serve, readyFile, cwd, help }
+  return { port, noOpen, appMode, foreground, serve, shortcut, readyFile, cwd, help }
+}
+
+async function createDesktopShortcut(): Promise<void> {
+  if (process.platform !== 'win32') {
+    console.log('Desktop shortcut creation is currently supported on Windows only. Run `git-bugfix --app` directly.')
+    return
+  }
+  const selfPath = fileURLToPath(import.meta.url)
+  const shortcutPath = path.join(os.homedir(), 'Desktop', 'AI 缺陷自动修复台.lnk')
+  const esc = (value: string) => value.replace(/'/g, "''")
+  const psScript = [
+    "$ws = New-Object -ComObject WScript.Shell;",
+    `$s = $ws.CreateShortcut('${esc(shortcutPath)}');`,
+    `$s.TargetPath = '${esc(process.execPath)}';`,
+    `$s.Arguments = '"${esc(selfPath)}" --app';`,
+    `$s.WorkingDirectory = '${esc(os.homedir())}';`,
+    '$s.WindowStyle = 7;',
+    "$s.Description = 'AI 缺陷自动修复台 (Git Bugfix Workbench)';",
+    '$s.Save();',
+  ].join(' ')
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-Command', psScript], {
+      stdio: 'inherit',
+      windowsHide: true,
+    })
+    child.once('error', reject)
+    child.once('exit', code => (code === 0 ? resolve() : reject(new Error(`powershell exited with ${code}`))))
+  })
+  console.log(`Desktop shortcut created: ${shortcutPath}`)
 }
 
 function openBrowser(url: string, appMode: boolean): void {
@@ -111,6 +143,7 @@ async function main() {
   if (opts.help) {
     console.log([
       'Usage: git-bugfix [options]',
+      '       git-bugfix shortcut',
       '',
       'Options:',
       '  --port <N>         Port to bind on 127.0.0.1 (default: 3890, falls back if busy)',
@@ -118,8 +151,14 @@ async function main() {
       '  --app              Open in a standalone Edge/Chrome app window (Windows)',
       '  --no-open          Do not open the browser automatically',
       '  -f, --foreground   Keep server attached to this terminal (disable auto-shutdown)',
+      '  shortcut           Create a Windows Desktop shortcut launching --app mode',
       '  -h, --help         Show this help message',
     ].join('\n'))
+    return
+  }
+
+  if (opts.shortcut) {
+    await createDesktopShortcut()
     return
   }
 
