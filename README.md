@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/drypeek/dsh-git-bugfix/blob/main/package.json)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)](package.json)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-111827)](https://github.com/deepseek-ai/deepseek-harness)
+[![npm downloads](https://img.shields.io/npm/dt/dsh-git-bugfix?logo=npm&label=npm%20downloads)](https://www.npmjs.com/package/dsh-git-bugfix)
 [![GitHub last commit](https://img.shields.io/github/last-commit/drypeek/dsh-git-bugfix)](https://github.com/drypeek/dsh-git-bugfix/commits)
 [![GitHub stars](https://img.shields.io/github/stars/drypeek/dsh-git-bugfix?style=social)](https://github.com/drypeek/dsh-git-bugfix)
 
@@ -111,7 +112,7 @@ flowchart TD
 
 ## 关于目标仓库的配合
 
-插件本身只负责工作流和隔离。如果目标仓库根目录有 `AGENTS.md`（写明目录分工、编码/换行约定、不要写兜底代码等红线）以及模块说明文档或仓库 `skill`（`.agents/skills/`、`.dsh/skills/`），AI 定位会快很多，也更少改偏。
+本工具只负责多缺陷流程编排与 Git 隔离，实际修复效果很大程度上依赖目标仓库自身完善的 AI 项目配置与知识库配合。建议在目标仓库中提前准备好项目级 AI 规则文件（如 `AGENTS.md`、`CLAUDE.md`）、模块说明或知识库文档，以及仓库级 `skill`（`.agents/skills/`、`.dsh/skills/`）。这些上下文配置越完整，AI 定位问题越快、修复准确率越高，整体排查效率也会明显提升，同时能减少盲目搜索和改偏的情况。
 
 ---
 

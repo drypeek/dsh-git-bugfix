@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/drypeek/dsh-git-bugfix/blob/main/package.json)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)](package.json)
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5-111827)](https://github.com/deepseek-ai/deepseek-harness)
+[![npm downloads](https://img.shields.io/npm/dt/dsh-git-bugfix?logo=npm&label=npm%20downloads)](https://www.npmjs.com/package/dsh-git-bugfix)
 [![GitHub last commit](https://img.shields.io/github/last-commit/drypeek/dsh-git-bugfix)](https://github.com/drypeek/dsh-git-bugfix/commits)
 [![GitHub stars](https://img.shields.io/github/stars/drypeek/dsh-git-bugfix?style=social)](https://github.com/drypeek/dsh-git-bugfix)
 
@@ -107,7 +108,7 @@ flowchart TD
 
 ## Target Repo Tips
 
-The plugin only orchestrates the workflow. Keeping an `AGENTS.md` at the repo root (architecture notes, encoding/EOL rules, build/test commands, things not to touch) plus module docs or a repo `skill` (`.agents/skills/`, `.dsh/skills/`) makes localization noticeably faster and more accurate.
+This tool only handles workflow orchestration and Git isolation—actual fix quality relies heavily on the target repository's own AI project setup and knowledge base. Preparing repo-level AI instruction files (such as `AGENTS.md` or `CLAUDE.md`), project documentation, and repo `skill`s (`.agents/skills/`, `.dsh/skills/`) significantly improves localization speed, fix accuracy, and overall efficiency while reducing guesswork.
 
 ---
 
