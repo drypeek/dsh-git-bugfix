@@ -41,7 +41,16 @@ async function resolveRootSessionId(ctx: CordisContext, sessionId: string, recor
   return ''
 }
 
-export async function resolveParentAgent(ctx: CordisContext, sessionId: string, record?: any): Promise<any> {
+export async function resolveParentAgent(
+  ctx: CordisContext,
+  sessionId: string,
+  record?: any,
+  visited = new Set<string>(),
+): Promise<any> {
+  if (visited.has(sessionId) || visited.size >= 8) {
+    throw new FixerError('session-not-active', '当前处于子代理会话视图且未能定位主对话，请点击左上角面包屑返回主对话后再启动或继续修复')
+  }
+  visited.add(sessionId)
   const agents = ctx.get('agents')
   if (agents === undefined) throw new FixerError('agents-unavailable', '当前部署没有提供 Agent 服务，无法启动修复')
   const subagents = ctx.get('subagents') as { rootOf?: (agent: unknown) => any } | undefined
@@ -74,10 +83,17 @@ export async function resolveParentAgent(ctx: CordisContext, sessionId: string, 
       thrownReason = error instanceof Error ? error.message : String(error)
     }
     if (result !== undefined && result !== null && 'agent' in result && result.agent !== undefined) {
-      const resolvedId = typeof result.agent.id === 'string' && result.agent.id !== '' ? result.agent.id : sessionId
+      let resolved = result.agent
+      try {
+        const root = typeof subagents?.rootOf === 'function' ? subagents.rootOf(result.agent) : undefined
+        if (root !== undefined && root !== null) resolved = root
+      } catch {
+        // Fall back to resolved agent.
+      }
+      const resolvedId = typeof resolved.id === 'string' && resolved.id !== '' ? resolved.id : sessionId
       if (record) record.rootSessionId = resolvedId
       if (record?.runtime) record.runtime.rootSessionId = resolvedId
-      return result.agent
+      return resolved
     }
     const reason = thrownReason !== ''
       ? thrownReason
@@ -91,7 +107,7 @@ export async function resolveParentAgent(ctx: CordisContext, sessionId: string, 
       if (record?.runtime?.rootSessionId === sessionId) record.runtime.rootSessionId = ''
       const fallbackId = await resolveRootSessionId(ctx, sessionId, record)
       if (fallbackId !== '' && fallbackId !== sessionId) {
-        return resolveParentAgent(ctx, fallbackId, record)
+        return resolveParentAgent(ctx, fallbackId, record, visited)
       }
       throw new FixerError('session-not-active', '当前处于子代理会话视图且未能定位主对话，请点击左上角面包屑返回主对话后再启动或继续修复')
     }
@@ -349,7 +365,24 @@ export async function ensureRepoBrief(
   if (!force && record.repoBrief !== null && typeof record.repoBrief.text === 'string' && record.repoBrief.text !== '') {
     return record.repoBrief.text
   }
-  if (record.runtime.briefPromise !== null) return record.runtime.briefPromise
+  if (record.runtime.briefPromise !== null) {
+    if (signal === undefined) return record.runtime.briefPromise
+    if (signal.aborted) return null
+    return await new Promise<string | null>(resolve => {
+      const onAbort = () => resolve(null)
+      signal.addEventListener('abort', onAbort, { once: true })
+      record.runtime.briefPromise.then(
+        (value: string | null) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(null)
+        },
+      )
+    })
+  }
 
   const task = (async () => {
     const subagents = host.ctx.get('subagents')

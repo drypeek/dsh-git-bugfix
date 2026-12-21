@@ -102,6 +102,19 @@ export async function reconcileMerge(host: FixerHost, record: any): Promise<void
         bug.fix.error = '合入状态已失效（可能已在终端处理），请重试合入 bug-fix 分支'
       }
     }
+    if (merge.temp === true && existsSync(merge.dir)) {
+      const clean = (await worktreeStatus(merge.dir).catch(() => ({ clean: false }))).clean
+      const op = await pendingOperation(merge.dir).catch(() => 'busy')
+      if (clean && op === '') {
+        const removed = await removeWorktree(record.root, merge.dir).catch(error => ({
+          ok: false,
+          message: error instanceof Error ? error.message : String(error),
+        }))
+        if (!removed.ok) {
+          recordCleanupWarning(record, { path: merge.dir, reason: removed.message || '清理临时合并工作区失败' })
+        }
+      }
+    }
     record.merge = null
     await host.store.save(record)
   }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Bug 自动修复",
-    "description": "面向 DeepSeek Harness 的本地 Git worktree 隔离自动缺陷修复工作台：支持 Excel/CSV/文字与 Ctrl+V 截图导入、先诊断追问与分层步数控制、全局并发排队、汇总分支 AI 解冲突及一键 merge --no-ff 本地合并，全程禁用远端 push/fetch/pull。",
+    "description": "批量自动修 Bug 工作台：支持 Excel/CSV/文字与截图导入，每条缺陷在独立 Git worktree 中安全隔离修复；内置 DSH/Codex 双引擎、实时进度、先诊断追问与 AI 解冲突，全程纯本地零推送。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

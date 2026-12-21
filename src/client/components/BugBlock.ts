@@ -89,28 +89,38 @@ export function BugBlock({
   const running = status === 'preparing' || status === 'running'
   const now = useTick(running)
   useEffect(() => {
-    if (!running) {
-      setLiveData(null)
-      return undefined
-    }
-    if (collapsed || typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') {
+    setLiveData(null)
+    if (!running || collapsed || typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string' || cwd === '') {
       return undefined
     }
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let activeController: AbortController | undefined
     const fetchActivity = async () => {
+      activeController?.abort()
+      const controller = new AbortController()
+      activeController = controller
       try {
-        const response = await fetch(`${API.activity}?${queryString({ sessionId, cwd, key: bug.key })}`)
+        const response = await fetch(`${API.activity}?${queryString({ sessionId, cwd, key: bug.key })}`, {
+          signal: controller.signal,
+        })
         const payload = await response.json()
-        if (!cancelled && response.ok && payload?.ok === true) setLiveData(payload)
+        if (!cancelled && !controller.signal.aborted && response.ok && payload?.ok === true) {
+          setLiveData(payload)
+        }
       } catch {
         // Best-effort live polling.
+      } finally {
+        if (!cancelled) {
+          timer = setTimeout(() => { void fetchActivity() }, 2000)
+        }
       }
     }
     void fetchActivity()
-    const timer = setInterval(() => { void fetchActivity() }, 2000)
     return () => {
       cancelled = true
-      clearInterval(timer)
+      activeController?.abort()
+      if (timer !== undefined) clearTimeout(timer)
     }
   }, [collapsed, running, sessionId, cwd, bug.key])
   const meta = STATUS_META[status] ?? STATUS_META.idle
@@ -170,6 +180,7 @@ export function BugBlock({
       title: t('action.collapse'),
       onClick: () => setCollapsed(true),
       onKeyDown: (event: any) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           setCollapsed(true)

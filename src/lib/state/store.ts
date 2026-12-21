@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { ensureLocalExclude, listLocalBranches, listWorktrees, resolveRepo, type RepoInfo } from '../git.js'
 import { resolvePluginPath } from '../paths.js'
@@ -247,8 +247,22 @@ export class RepoStore {
         await resolveStateFile(record.root)
         await resolveStateFile(record.root, path.basename(temporary))
         await writeFile(temporary, serialized, { encoding: 'utf8', flag: 'wx' })
-        await rename(temporary, target)
+        const delays = [50, 100, 200]
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            await rename(temporary, target)
+            break
+          } catch (renameError) {
+            const code = (renameError as NodeJS.ErrnoException)?.code
+            if (attempt < delays.length && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+              await new Promise(resolve => setTimeout(resolve, delays[attempt]))
+              continue
+            }
+            throw renameError
+          }
+        }
       } catch (error) {
+        await rm(temporary, { force: true }).catch(() => {})
         this.logger?.warn?.(`[dsh-git-bugfix] 状态保存失败：${String(error)}`)
         throw error
       }

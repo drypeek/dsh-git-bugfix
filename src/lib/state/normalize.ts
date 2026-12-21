@@ -224,7 +224,7 @@ export function normalizeOwnedBranches(stored: unknown, bugs: Array<{ fix: { bra
     const sha = bug.fix.commitSha || bug.fix.baseSha
     if (
       typeof branch === 'string'
-      && /^bugfix\/bug-.+-[a-f0-9]{6}$/i.test(branch)
+      && /^bugfix\/[a-z0-9-]+-[a-f0-9]{6}$/i.test(branch)
       && typeof sha === 'string'
       && sha !== ''
       && owned[branch] === undefined

@@ -113,3 +113,23 @@ test('polling stays active while batch.activeKeys is non-empty during autoApply'
   render()
   assert.equal(timers.size, 0)
 })
+
+test('notice toast auto-dismisses even while active polling ticks', async () => {
+  const { render, requests, timers } = await harness()
+  render()
+  requests.shift().reply({ batch: { running: true }, counts: { running: 1 } })
+  await flush()
+  render().setNotice('已开始修复')
+  render()
+  const dismissTimer = [...timers.entries()].find(([, delay]) => delay === 6000)?.[0]
+  assert.ok(dismissTimer, 'expected 6000ms dismiss timer')
+  const pollTimer = [...timers.entries()].find(([, delay]) => delay === 1200)?.[0]
+  assert.ok(pollTimer, 'expected 1200ms poll timer')
+  pollTimer()
+  requests.shift().reply({ batch: { running: true }, counts: { running: 1 } })
+  await flush()
+  render()
+  assert.equal(timers.has(dismissTimer), true, 'polling tick must not reset dismiss timer')
+  dismissTimer()
+  assert.equal(render().notice, '')
+})

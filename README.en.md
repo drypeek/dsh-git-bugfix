@@ -51,7 +51,8 @@ Most Git bug-fixing bots (such as GitHub Copilot Coding Agent or SWE-agent) are 
 - **Auto-review resilience & fallback details**: Subagents are instructed never to retry blocked writes or ask to bypass review, and any trailing plain-text output on abnormal exits is preserved in card details so clues are never lost.
 - **Inline Q&A with clue handoff**: Paused cards display **questions to confirm** alongside **already-located clues** (file paths, line numbers, findings). Reply in one sentence right inside the card (`Ctrl+V` screenshot paste supported) and click **Continue fixing** so the next run jumps straight to the located files without re-searching the repo.
 - **Per-round project brief & incremental memory**: The first fix of a round caches a compact project brief (`repoBrief`) and forwards an uncommitted root `AGENTS.md` if missing from the worktree. Subsequent defects in the same round also receive a compact **incremental fix memory** (`<round_fixes>`: ID, cause, change, touched files) to spot duplicates or overlapping edits. All round memory is cleared automatically once the `bugfix/*` branch is merged, reset, or the list is cleared.
-- **Full-row collapse, two-line summary & cleanup feedback**: Every card status supports full-row click and leading `▸`/`▾` collapse/expand; completed cards show **Cause / Change** in two lines. Merging or resetting `bugfix/*` removes all per-defect branches and resets unmerged items back to `open`, and any locked directory triggers a warning banner with **Open folder** and **Retry cleanup**.
+- **Full-row collapse, embedded live progress & cleanup feedback**: Every card status supports full-row click and leading `▸`/`▾` collapse/expand; expanded running cards embed live progress and touched-file polling directly (auto-cancelled on collapse or scope change); completed cards show **Cause / Change** in two lines. Merging or resetting `bugfix/*` removes all per-defect branches and resets unmerged items back to `idle`, and any locked directory triggers a warning banner with **Open folder** and **Retry cleanup**.
+- **DSH 0.3.0 subagent compatibility**: Adapts to provider capabilities and `OUTPUT_SCHEMA` constraints, traces child subagent views back to the root conversation via `sessionQuery.traceSession` (including across restarts), and instructs subagents not to call `send_message` to the main conversation.
 
 ---
 
@@ -100,8 +101,6 @@ Install from npm:
 dsh plugin --profile desktop add dsh-git-bugfix@0.5.0
 ```
 
-Merge or abandon the active integration branch before replacing the list. Appending remains available. With verification enabled, only an explicit pass permits automatic commit. Stopping AI conflict resolution leaves edits in place for manual review.
-
 Install from local source:
 
 ```bash
@@ -133,18 +132,30 @@ After changing host-side TypeScript (`src/index.ts`, `src/lib/`), run `npm run b
 
 Import requests accept up to 32 MiB. XLSX decompression is limited to 16 MiB per entry and 64 MiB cumulatively.
 
+Merge or abandon the active integration branch before replacing the list. Appending remains available. With verification enabled, only an explicit pass permits automatic commit. Stopping AI conflict resolution leaves edits in place for manual review.
+
 Each fix attempt uses a unique branch and worktree name. Creating a branch that already exists reports an error and preserves its worktree. Withdrawing an empty cherry-pick resets the defect state.
 
 ### Settings
 | Option | Default | Description |
 | --- | --- | --- |
 | Base branch | Current branch | Target branch for creating worktrees and final `merge --no-ff` |
-| Commit template | `fix(bug-{id}): {title}` | Supports `{id}`, `{title}`, `{summary}`, `{link}`, `{date}` |
+| Commit template | `fix(bug-{id}): {title}` | Supports `{id}`, `{title}`, `{summary}`, `{severity}`, `{state}`, `{link}`, `{date}` |
 | Auto-apply to local branch | Enabled | Automatically cherry-picks finished fixes onto `bugfix/*`; disable to inspect diffs first |
 | Build check | Disabled | Runs project build checks defined in `.agents/skills` or `.dsh/skills` before committing |
 | Investigation mode | Ask early | "Ask early" pauses within ~15 steps on round 1 (scaling to 22/30 steps after clarifications); "Thorough" checks up to 30 steps first |
 | Execution engine | DSH built-in (`spawn`) | Switch to `Codex CLI (codex)` to run via `@deepseek-ai/dsh-subagent-codex`; in `codex` mode, permissions follow that plugin's `permissionMode` instead of this chat's auto-review |
 | Concurrency | `1` (`1–8`) | Global limit shared across batch and manual **Continue** runs; keep `1` on large repos to avoid checking out multiple full worktrees simultaneously |
+
+### Defect Statuses
+- `idle`: Ready to start, edit description, paste screenshots, or launch a fix.
+- `preparing` / `running`: Queued or executing in an isolated worktree; expand the card to inspect embedded live progress, send mid-run guidance, or stop.
+- `question`: Paused waiting for user input or confirmation; reply inline to continue.
+- `done` / `pending`: Committed on an isolated branch, waiting to be cherry-picked onto `bugfix/*`.
+- `applied`: Applied to the current `bugfix/*` branch; supports **Withdraw** or **Feedback & re-fix**.
+- `conflict`: Cherry-pick hit a conflict; preview markers in the right sidebar or click **Resolve with AI**.
+- `merged`: Merged back into the base branch via `git merge --no-ff`.
+- `resolved` / `failed` / `stopped` / `discarded`: Manually marked fixed, failed, stopped, or discarded.
 
 ---
 
@@ -164,6 +175,7 @@ dsh-git-bugfix/
 Run syntax checks and the full test suite:
 
 ```bash
+npm run build
 npm run check
 npm test
 npm run verify:package

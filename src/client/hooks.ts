@@ -13,7 +13,11 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
   const [snap, setSnap] = useState<BugfixSnap>({ status: 'loading', data: null, error: '' })
   const [version, setVersion] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [noticeState, setNoticeState] = useState({ id: 0, text: '' })
+  const notice = noticeState.text
+  const setNotice = useCallback((text: string) => {
+    setNoticeState(prev => ({ id: prev.id + 1, text }))
+  }, [])
   const [actionError, setActionError] = useState('')
   const alive = useRef(true)
   const requestRef = useRef<AbortController | undefined>(undefined)
@@ -96,10 +100,10 @@ export function useBugfix(sessionId: string | undefined, cwd: string | undefined
   }, [active, version, load])
 
   useEffect(() => {
-    if (notice === '') return undefined
-    const timer = setTimeout(() => setNotice(''), 6000)
+    if (noticeState.text === '') return undefined
+    const timer = setTimeout(() => setNoticeState({ id: 0, text: '' }), 6000)
     return () => clearTimeout(timer)
-  }, [notice, version])
+  }, [noticeState.id, noticeState.text])
 
   const applyState = useCallback((payload: any, requestScope: string, requestGeneration: number) => {
     if (isCurrentScope(requestScope, requestGeneration) && payload !== null && typeof payload === 'object' && payload.state !== undefined) {

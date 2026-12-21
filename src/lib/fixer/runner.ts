@@ -102,7 +102,7 @@ async function rewindFollowUpBranch(
   rememberTip(record, branch, baseSha)
 }
 
-async function removePreparedWorktreeSafely(record: any, worktree: string, branch: string): Promise<void> {
+async function removePreparedWorktreeSafely(record: any, worktree: string, branch: string, recordBranch = true): Promise<void> {
   try {
     await assertManagedWorktree(record.root, worktree, branch, 'worktrees')
     await checkTip(record, branch, worktree)
@@ -110,7 +110,7 @@ async function removePreparedWorktreeSafely(record: any, worktree: string, branc
     const result = await git({ cwd: record.root, args: ['worktree', 'remove', worktree] })
     if (result.code !== 0) throw new Error(result.stderr.trim() || '准备工作区清理失败，已保留现场')
   } catch (error) {
-    recordCleanupWarning(record, { path: worktree, branch, reason: error instanceof Error ? error.message : String(error) })
+    recordCleanupWarning(record, { path: worktree, branch: recordBranch ? branch : '', reason: error instanceof Error ? error.message : String(error) })
   }
 }
 
@@ -164,6 +164,9 @@ export async function continueDefectFix(
   await ctx.requireReady(record)
   const activeEntry = record.runtime.active.get(key)
   if (activeEntry !== undefined) {
+    if (activeEntry.finalizing === true) {
+      throw new FixerError('fix-finalizing', '该缺陷已完成修复并正在合入分支，请稍候完成后再补充意见')
+    }
     if (bug.fix.worktree === '' || !existsSync(bug.fix.worktree)) {
       throw new FixerError('worktree-missing', '该缺陷的修复工作区尚未就绪，请稍候再试')
     }
@@ -198,7 +201,6 @@ export async function continueDefectFix(
   } else if (hasLiveWorktree) {
     await assertFixTarget(record, bug)
   }
-  if (hasImages) await saveBugImages(record.root, bug, images)
 
   const reservation = {
     controller: new AbortController(),
@@ -233,8 +235,10 @@ export async function continueDefectFix(
         if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(preservedBaseSha) || !(await worktreeStatus(candidate)).clean) {
           throw new FixerError('follow-up-worktree-changed', '原修复基线或工作区已变化，已保留现场')
         }
+        if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
         await ctx.withdrawAppliedBug(record, bug, reservation, { preserveBranch: true })
         withdrawn = true
+        if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
         const candidateStatus = await worktreeStatus(candidate)
         if (!candidateStatus.clean) {
           throw new FixerError('follow-up-worktree-changed', '原修复工作区出现未提交改动，已保留现场，请检查后重试')
@@ -242,8 +246,8 @@ export async function continueDefectFix(
         await rewindFollowUpBranch(record, candidate, preservedBranch, preservedCommitSha, preservedBaseSha)
       } catch (error) {
         if (!withdrawn) {
-          // Do not record preservedBranch here: it still belongs to the applied defect.
-          await removePreparedWorktreeSafely(record, candidate, '')
+          // Do not record preservedBranch in the cleanup warning: it still belongs to the applied defect.
+          await removePreparedWorktreeSafely(record, candidate, preservedBranch, false)
           await ctx.host.store.save(record).catch(() => {})
           throw error
         }
@@ -259,6 +263,8 @@ export async function continueDefectFix(
         throw error
       }
 
+      if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
+      if (hasImages) await saveBugImages(record.root, bug, images)
       bug.fix.worktree = candidate
       if (bug.fix.detail === '' && previousContext !== '') bug.fix.detail = previousContext
       bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
@@ -271,25 +277,15 @@ export async function continueDefectFix(
       return snapshot(record)
     }
 
-    const canFollowUp = bug.fix.status === 'question'
-      || bug.fix.status === 'done'
-      || bug.fix.status === 'pending'
-      || bug.fix.status === 'stopped'
-      || bug.fix.status === 'failed'
-    if (!canFollowUp) throw new FixerError('not-paused', '这个缺陷当前不能补充意见继续修复，请使用「重新修复」')
-
-    const hasLiveWorktree = bug.fix.worktree !== '' && existsSync(bug.fix.worktree)
-    if (bug.fix.status === 'question' && !hasLiveWorktree) {
-      throw new FixerError('worktree-missing', '该缺陷的修复工作区已不存在，请使用「重新修复」')
-    }
-
     if (hasLiveWorktree) {
       await assertFixTarget(record, bug)
       if (bug.fix.commitSha !== '' && bug.fix.baseSha !== '') {
         await rewindFollowUpBranch(record, bug.fix.worktree, bug.fix.branch, bug.fix.commitSha, bug.fix.baseSha)
         bug.fix.commitSha = ''
       }
+      if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
       const previousDiff = await capturePreviousDiff(record, bug)
+      if (hasImages) await saveBugImages(record.root, bug, images)
       if (bug.fix.detail === '' && previousContext !== '') bug.fix.detail = previousContext
       bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
       bug.fix.pausedAt = 0
@@ -301,7 +297,9 @@ export async function continueDefectFix(
       return snapshot(record)
     }
 
+    if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
     await resetAttempt(record, bug)
+    if (hasImages) await saveBugImages(record.root, bug, images)
     bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
     bug.fix.pausedAt = 0
     await ctx.host.store.save(record)
@@ -380,6 +378,14 @@ export async function executeFixLoop(
   while (true) {
     try {
       await runFix(ctx, record, bug, sessionId, entry, entry.controller.signal, options)
+      if (typeof entry.nextGuidance === 'string' && entry.nextGuidance !== '') {
+        const nextGuidance = entry.nextGuidance
+        entry.nextGuidance = ''
+        entry.controller = new AbortController()
+        entry.activation = undefined
+        options = { fresh: false, guidance: nextGuidance }
+        continue
+      }
       return
     } catch (error) {
       if (typeof entry.nextGuidance === 'string' && entry.nextGuidance !== '') {
@@ -640,9 +646,11 @@ export async function runFix(
     } else {
       const template = effectiveCommitTemplate(record.settings)
       const message = renderCommitMessage(template, bug, facts.summary)
+      if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
       await assertFixTarget(record, bug)
       const committed = await commitAll(bug.fix.worktree, message === '' ? `fix(${bug.id !== '' ? `bug-${bug.id}` : slug})` : message, signal)
       if (!committed.ok) {
+        if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
         finalStatus = 'failed'
         bug.fix.error = `自动提交修复失败：${committed.message}`
         bug.fix.detail = `${bug.fix.detail === '' ? '' : `${bug.fix.detail}\n\n`}${bug.fix.error}`
@@ -652,15 +660,20 @@ export async function runFix(
       }
     }
   }
+  if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
   if (finalStatus === 'question') bug.fix.pausedAt = Date.now()
   bug.fix.status = finalStatus
   await ctx.host.store.save(record)
   if (finalStatus === 'done' && record.settings.autoApply === true) {
+    if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
+    entry.finalizing = true
     try {
       await applyToBugfixBranch(ctx, record, bug, 'auto')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       await setApplyDeferred(ctx.host, record, bug, `自动合入 bug-fix 分支失败：${message}`)
+    } finally {
+      entry.finalizing = false
     }
   }
 }

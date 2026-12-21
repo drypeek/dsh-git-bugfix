@@ -48,6 +48,7 @@ async function removeEmptyDirTree(dirPath: string): Promise<void> {
 
 export async function safeRemoveWorktree(record: any, worktreePath: string, branch = ''): Promise<boolean> {
   if (!worktreePath) return true
+  const applyTarget = await resolvePluginPath(record.root, worktreePath, 'apply').catch(() => '')
   const canonicalTarget = await import('node:fs/promises').then(fs => fs.realpath(worktreePath)).catch(() => path.resolve(worktreePath))
   const registered = await listWorktrees(record.root)
   const isRegistered = registered.some(entry => {
@@ -59,9 +60,11 @@ export async function safeRemoveWorktree(record: any, worktreePath: string, bran
   })
   if (isRegistered) {
     const area = /^bugfix\/\d{8}-\d{6}(?:-\d+)?$/.test(branch) ? 'branches' : 'worktrees'
-    const res = await assertManagedWorktree(record.root, worktreePath, branch, area)
-      .then(() => checkTip(record, branch, worktreePath))
-      .then(() => removeWorktree(record.root, worktreePath))
+    const res = await (applyTarget !== ''
+      ? removeWorktree(record.root, worktreePath)
+      : assertManagedWorktree(record.root, worktreePath, branch, area)
+          .then(() => checkTip(record, branch, worktreePath))
+          .then(() => removeWorktree(record.root, worktreePath)))
       .catch(err => ({
         ok: false,
         message: err instanceof Error ? err.message : String(err),
@@ -74,7 +77,7 @@ export async function safeRemoveWorktree(record: any, worktreePath: string, bran
     return true
   }
   let verified = ''
-  for (const scope of ['worktrees', 'branches'] as const) {
+  for (const scope of ['worktrees', 'branches', 'apply'] as const) {
     try {
       verified = await resolvePluginPath(record.root, worktreePath, scope)
       break
@@ -86,7 +89,7 @@ export async function safeRemoveWorktree(record: any, worktreePath: string, bran
     recordCleanupWarning(record, { path: worktreePath, branch, reason: '路径不在插件受管目录内，已跳过删除' })
     return false
   }
-  const canCleanPartiallyRemoved = Boolean(branch && record.ownedBranches?.[branch]) && !existsSync(path.join(verified, '.git'))
+  const canCleanPartiallyRemoved = (applyTarget !== '' || Boolean(branch && record.ownedBranches?.[branch])) && !existsSync(path.join(verified, '.git'))
   let lastError = ''
   for (const waitMs of [0, 150, 300]) {
     if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
@@ -172,12 +175,15 @@ export async function cleanupDefectArtifacts(record: any, bug: any): Promise<voi
 
 export async function runRetryCleanup(record: any): Promise<void> {
   const warnings = Array.isArray(record.cleanupWarnings) ? [...record.cleanupWarnings] : []
+  const attachmentsRoot = path.join(record.root, STATE_DIR, 'attachments')
   for (const item of warnings) {
-    if (item.path && path.resolve(item.path).startsWith(path.join(record.root, STATE_DIR, 'attachments') + path.sep)) {
+    const resolvedItem = item.path ? path.resolve(record.root, item.path) : ''
+    const attRel = resolvedItem ? path.relative(attachmentsRoot, resolvedItem) : ''
+    if (attRel !== '' && attRel !== '..' && !attRel.startsWith('..' + path.sep) && !path.isAbsolute(attRel)) {
       try {
         await removeAttachment(record.root, item.path)
         for (const bug of record.bugs) {
-          bug.fix.attachments = (bug.fix.attachments ?? []).filter((att: any) => path.resolve(record.root, att.path) !== item.path)
+          bug.fix.attachments = (bug.fix.attachments ?? []).filter((att: any) => path.resolve(record.root, att.path) !== resolvedItem)
         }
         clearCleanupWarning(record, { path: item.path })
       } catch (error) {
@@ -190,8 +196,17 @@ export async function runRetryCleanup(record: any): Promise<void> {
     } else if (item.path !== '') {
       clearCleanupWarning(record, { path: item.path })
     }
-    if (item.branch !== '' && item.branch !== record.integration?.branch && (item.path === '' || !existsSync(item.path))) {
-      await safeDeleteBranch(record, item.branch, item.path)
+    const branchStillUsed = item.branch !== '' && (
+      item.branch === record.integration?.branch
+      || record.bugs.some((bug: any) => bug.fix?.branch === item.branch)
+      || (/^bugfix\/\d{8}-\d{6}(?:-\d+)?$/.test(item.branch) && record.integration?.status !== 'active')
+    )
+    if (item.branch !== '' && (item.path === '' || !existsSync(item.path))) {
+      if (branchStillUsed) {
+        clearCleanupWarning(record, { branch: item.branch })
+      } else {
+        await safeDeleteBranch(record, item.branch, item.path)
+      }
     }
   }
 }
@@ -214,7 +229,12 @@ export function openCleanupDirectory(root: string, targetPath: string): { ok: tr
   } else {
     try {
       if (existsSync(stateRoot)) {
+        const canonicalRoot = realpathSync(root)
         const canonicalStateRoot = realpathSync(stateRoot)
+        const stateRel = path.relative(canonicalRoot, canonicalStateRoot)
+        if (stateRel === '..' || stateRel.startsWith('..' + path.sep) || path.isAbsolute(stateRel)) {
+          throw new FixerError('invalid-path', '只能打开当前仓库 .dsh-git-bugfix 内的目录')
+        }
         const canonicalDir = realpathSync(dirToOpen)
         const canonicalRel = path.relative(canonicalStateRoot, canonicalDir)
         if (canonicalRel === '..' || canonicalRel.startsWith('..' + path.sep) || path.isAbsolute(canonicalRel)) {

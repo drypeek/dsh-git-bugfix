@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Auto Bug Fix",
-    "description": "Isolated local Git-worktree bug-fix workbench for DeepSeek Harness: import Excel/CSV, text, and Ctrl+V screenshots; diagnose-first Q&A with tiered resume budgets; global concurrency control; local bugfix/* integration with AI conflict resolution and merge --no-ff; zero remote push/fetch/pull.",
+    "description": "Batch AI bug-fix workbench for DSH: import Excel/CSV, text, or screenshots; fix each defect in an isolated local Git worktree with DSH or Codex CLI, live progress, diagnose-first Q&A, and AI conflict resolution — 100% local, zero remote push.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -2195,6 +2195,24 @@ test('cleanup respects Git worktree locks and preserves unregistered nonempty di
     assert.equal(await fixer.safeRemoveWorktree(record, partialOwned, 'bugfix/20261218-091136'), true)
     assert.equal(existsSync(partialOwned), false)
     assert.equal(await fixer.safeDeleteBranch(record, 'bugfix/bug-2383-e91e6b', ''), true)
+    const tempApply = join(repo.path, '.dsh-git-bugfix', 'apply', 'integrate-test')
+    await mkdir(join(tempApply, 'sub'), { recursive: true })
+    assert.equal(await fixer.safeRemoveWorktree(record, tempApply, ''), true)
+    assert.equal(existsSync(tempApply), false)
+    const keptBranch = 'bugfix/bug-9999-abcdef'
+    const baseSha = (await run(repo.path, ['rev-parse', 'HEAD'])).stdout.trim()
+    await run(repo.path, ['branch', keptBranch, baseSha])
+    record.ownedBranches[keptBranch] = baseSha
+    record.bugs.push({
+      key: 'bug-9999',
+      id: '9999',
+      title: 'applied branch preserved',
+      fix: { status: 'applied', branch: keptBranch, worktree: '', attachments: [] },
+    })
+    fixer.recordCleanupWarning(record, { path: '', branch: keptBranch, reason: 'previous lock' })
+    await fixer.retryCleanup({ sessionId: 'sess-root', cwd: repo.path })
+    assert.equal((await run(repo.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${keptBranch}`])).code, 0)
+    assert.equal(record.cleanupWarnings.some(w => w.branch === keptBranch), false)
   } finally {
     await repo.remove()
   }

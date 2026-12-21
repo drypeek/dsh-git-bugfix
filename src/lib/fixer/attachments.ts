@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
 import { removeAttachment, resolvePluginPath } from '../paths.js'
@@ -77,7 +77,8 @@ export async function readAttachmentFile(root: string, relPath: string): Promise
   const target = await resolvePluginPath(root, relPath, 'attachments').catch(() => {
     throw new FixerError('invalid-path', '附件路径无效')
   })
-  if (!existsSync(target)) throw new FixerError('not-found', '图片附件不存在')
+  const info = await stat(target).catch(() => null)
+  if (!info || !info.isFile()) throw new FixerError('not-found', '图片附件不存在')
   const bytes = await readFile(target)
   const ext = path.extname(target).toLowerCase()
   const mime = ext === '.jpg' || ext === '.jpeg'

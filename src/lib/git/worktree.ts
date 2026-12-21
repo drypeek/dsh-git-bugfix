@@ -163,7 +163,11 @@ export async function removeWorktree(root: string, worktreePath: string, signal?
   // Never bypass Git's refusal (e.g. locked worktree) with recursive rm or global prune.
   if (result.code === 0 && !existsSync(target)) return { ok: true, message: '' }
   if (existsSync(target) && !existsSync(path.join(target, '.git'))) {
-    const stillRegistered = (await listWorktrees(root, signal)).some(entry => path.relative(entry.path, target) === '')
+    const postRegistered = await listWorktrees(root, signal)
+    const stillRegistered = (await Promise.all(postRegistered.map(async entry => {
+      const canonicalEntry = await realpath(entry.path).catch(() => entry.path)
+      return path.relative(canonicalEntry, canonicalTarget) === ''
+    }))).some(Boolean)
     if (!stillRegistered) {
       try {
         await rm(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })

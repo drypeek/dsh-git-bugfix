@@ -13,7 +13,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Import a defect spreadsheet (Excel/CSV) or text description and let the current session's AI fix each defect in an isolated local Git worktree, collect every fix on one local bug-fix branch, pause for questions, resolve conflicts, then merge into a chosen base branch.",
+  "description": "Batch AI bug-fix workbench for DeepSeek Harness: import Excel/CSV, text, or screenshots; fix each defect in an isolated local Git worktree with DSH or Codex CLI, live progress, diagnose-first Q&A, and AI conflict resolution — 100% local, zero remote push.",
   "type": "module",
   "license": "MIT",
   "keywords": [

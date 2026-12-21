@@ -13,7 +13,11 @@ export function verificationVerdict(text: unknown, checks?: unknown): Verificati
     }
     if (check.exitCode !== 0 || (typeof check.failed === 'number' && check.failed > 0)) return 'fail'
     const counts = [check.passed, check.failed, check.skipped].filter(n => n !== undefined)
-    if (counts.some(n => !Number.isSafeInteger(n) || n < 0) || check.passed === 0) {
+    if (
+      counts.some(n => !Number.isSafeInteger(n) || n < 0)
+      || check.passed === 0
+      || ((check.failed !== undefined || check.skipped !== undefined) && !(typeof check.passed === 'number' && check.passed > 0))
+    ) {
       sawUnknown = true
       continue
     }
@@ -34,8 +38,8 @@ function reportVerdict(text: unknown): VerificationVerdict {
   const report = lower
     .replace(/(?:没有|无|未发现|未检测到)\s*(?:任何)?\s*(?:错误|失败|报错)/g, '')
     .replace(/\b(?:no|without)\s+(?:errors?|failures?)\b/g, '')
-    .replace(/(?<!\d)0\s*(?:[个条项]\s*)?(?:(?:tests?|cases?|cs|compile|编译|测试)\s*)?(?:errors?\b|failed\b|failures?\b|错误|失败)/g, '')
-    .replace(/\b(?:errors?|failed|failures?)\s*(?:[:=：]\s*|\s+)0(?![\d.])/g, '')
+    .replace(/(?<!\d)0\s*(?:[个条项]\s*)?(?:(?:tests?|cases?|cs|compile|编译|测试)\s*)?(?:errors?\b|fail(?:ed|ures?)?\b|错误|失败)/g, '')
+    .replace(/\b(?:errors?|fail(?:ed|ures?)?)\s*(?:[:=：]\s*|\s+)0(?![\d.])/g, '')
     .replace(/(?:错误|失败)(?:数|数量|个数|条数)?\s*[:=：]?\s*0(?![\d.])/g, '')
 
   if (/(?:退出码|exit(?:\s+code)?)\s*[:=：]?\s*-?[1-9]\d*/.test(report)) return 'fail'
@@ -44,7 +48,7 @@ function reportVerdict(text: unknown): VerificationVerdict {
   // "0 passed", "Tests passed: 0", and skip-only runs do not demonstrate a
   // successful verification, even though they contain the word "passed".
   if (/(?:\b0\s*(?:(?:tests?|cases?)\s*)?passed\b|\btests?\s+passed\s*[:=：]\s*0(?!\d)|\b(?:pass(?:ed)?|success(?:ful)?)\s*[:=：]\s*0(?!\d)|(?:通过|成功)\s*[:=：]?\s*0(?![\d.])|(?<!\d)0\s*(?:个\s*)?(?:通过|成功))/.test(report)) return 'unknown'
-  if (/通过|成功|\b(?:passed|passing|successful|success|ok)\b/.test(report)) return 'pass'
+  if (/通过|成功|\b(?:passed|passing|successful|success|ok)\b|\bpass\s+[1-9]\d*\b/.test(report)) return 'pass'
   if (/(?:退出码|exit(?:\s+code)?)\s*[:=：]?\s*0(?!\d)/.test(report)) return 'pass'
   return 'unknown'
 }

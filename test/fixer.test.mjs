@@ -538,3 +538,39 @@ test('buildFixPrompt forbids calling send_message to lead', () => {
   })
   assert.match(prompt, /禁止调用 `send_message`/)
 })
+
+test('verificationVerdict handles node --test fail 0 and skip-only checks', () => {
+  assert.equal(verificationVerdict('# pass 12\n# fail 0'), 'pass')
+  assert.equal(verificationVerdict('测试通过，fail: 0'), 'pass')
+  assert.equal(verificationVerdict('测试完成，fail: 0'), 'unknown')
+  assert.equal(verificationVerdict('done', [{ command: 'npm test', exitCode: 0, failed: 0, skipped: 5 }]), 'unknown')
+})
+
+test('resolveParentAgent breaks 2-hop subagent trace cycles', async () => {
+  const ctx = {
+    get: name => {
+      if (name === 'agents') return { get: async () => undefined }
+      if (name === 'sessionController') {
+        return {
+          resolveAgent: async id => {
+            throw new Error(`session "${id}" is owned by subagent routing`)
+          },
+        }
+      }
+      if (name === 'sessionQuery') {
+        return {
+          traceSession: async id => ({
+            complete: false,
+            unresolvedParentId: id === 'child-a' ? 'child-b' : 'child-a',
+            ancestors: [],
+          }),
+        }
+      }
+      return undefined
+    },
+  }
+  await assert.rejects(
+    resolveParentAgent(ctx, 'child-a', { rootSessionId: '', runtime: {}, bugs: [] }),
+    /子代理会话视图/,
+  )
+})

@@ -102,17 +102,19 @@ export async function editDefectRecord(
   const bug = record.bugs.find((candidate: any) => candidate.key === key)
   if (bug === undefined) throw new FixerError('unknown-bug', '没有找到这个缺陷')
   if (isDefectActive(record, key)) throw new FixerError('already-running', '这个缺陷正在修复中，请用「实时进度」里的中途补充功能')
+  let nextTitle: string | undefined
   if (input.title !== undefined) {
-    const nextTitle = typeof input.title === 'string' ? input.title.trim() : ''
+    nextTitle = typeof input.title === 'string' ? input.title.trim() : ''
     if (nextTitle === '') throw new FixerError('empty-title', '缺陷概述不能为空')
     if (nextTitle.length > 500) throw new FixerError('text-too-long', '缺陷概述不能超过 500 个字符')
-    bug.title = nextTitle
   }
+  let nextAnalysis: string | undefined
   if (input.analysis !== undefined) {
-    const nextAnalysis = typeof input.analysis === 'string' ? input.analysis.trim() : ''
+    nextAnalysis = typeof input.analysis === 'string' ? input.analysis.trim() : ''
     if (nextAnalysis.length > 64 * 1024) throw new FixerError('text-too-long', '详细描述不能超过 64KB')
-    bug.analysis = nextAnalysis
   }
+  if (nextTitle !== undefined) bug.title = nextTitle
+  if (nextAnalysis !== undefined) bug.analysis = nextAnalysis
   if (Array.isArray(input.removeImages) && input.removeImages.length > 0) {
     const removeSet = new Set(input.removeImages.filter((item): item is string => typeof item === 'string'))
     const kept: any[] = []
@@ -192,6 +194,8 @@ export async function discardDefect(host: FixerHost, record: any, key: string): 
   bug.fix.discardedAt = Date.now()
   bug.fix.branch = ''
   bug.fix.worktree = ''
+  bug.fix.baseBranch = ''
+  bug.fix.baseSha = ''
   bug.fix.files = []
   bug.fix.commitSha = ''
   bug.fix.appliedCommitSha = ''
@@ -202,6 +206,9 @@ export async function discardDefect(host: FixerHost, record: any, key: string): 
   bug.fix.detail = ''
   bug.fix.verification = ''
   bug.fix.verificationVerdict = 'none'
+  bug.fix.guidance = []
+  bug.fix.childSessionId = ''
+  bug.fix.childName = ''
   bug.fix.error = ''
   bug.fix.startedAt = 0
   bug.fix.endedAt = 0
@@ -269,6 +276,9 @@ export async function clearDefects(host: FixerHost, record: any): Promise<any> {
     } else {
       if (record.integration.worktree !== '' && existsSync(record.integration.worktree)) {
         await safeRemoveWorktree(record, record.integration.worktree, record.integration.branch)
+      }
+      if (record.integration.branch && !existsSync(record.integration.worktree) && record.ownedBranches) {
+        delete record.ownedBranches[record.integration.branch]
       }
       record.integration = null
     }
