@@ -36,6 +36,9 @@ export function App() {
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([])
   const [activeRoot, setActiveRoot] = useState('')
   const [engines, setEngines] = useState<EngineInfo[]>([])
+  const [selectedEngine, setSelectedEngine] = useState('')
+  const [engineSync, setEngineSync] = useState(0)
+  const [engineBusy, setEngineBusy] = useState(false)
   const [diffTab, setDiffTab] = useState<OpenDiffTab | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [pathInput, setPathInput] = useState('')
@@ -96,6 +99,51 @@ export function App() {
     void loadWorkspaces()
     void loadEngines()
   }, [loadWorkspaces, loadEngines])
+
+  useEffect(() => {
+    if (activeRoot === '') {
+      const first = engines.find(item => item.available)
+      setSelectedEngine(first?.id ?? '')
+      return
+    }
+    let cancelled = false
+    const sid = `standalone:${activeRoot}`
+    void fetch(`/api/dsh-git-bugfix/state?sessionId=${encodeURIComponent(sid)}&cwd=${encodeURIComponent(activeRoot)}`)
+      .then(res => res.json())
+      .then(payload => {
+        if (cancelled) return
+        const saved = payload?.state?.settings?.subagentProvider
+        if (saved === 'claude' || saved === 'codex' || saved === 'gemini') {
+          setSelectedEngine(saved)
+        } else {
+          const first = engines.find(item => item.available)
+          setSelectedEngine(first?.id ?? '')
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        const first = engines.find(item => item.available)
+        setSelectedEngine(first?.id ?? '')
+      })
+    return () => { cancelled = true }
+  }, [activeRoot, engines])
+
+  const selectEngine = useCallback(async (engineId: string) => {
+    setSelectedEngine(engineId)
+    if (activeRoot === '') return
+    setEngineBusy(true)
+    try {
+      const sid = `standalone:${activeRoot}`
+      const res = await fetch('/api/dsh-git-bugfix/settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, cwd: activeRoot, subagentProvider: engineId }),
+      })
+      if (res.ok) setEngineSync(prev => prev + 1)
+    } finally {
+      setEngineBusy(false)
+    }
+  }, [activeRoot])
 
   const browse = useCallback(async (dirPath: string) => {
     setModalError('')
@@ -159,7 +207,7 @@ export function App() {
   return h('div', { className: 'sw-shell', 'data-ns': NS },
     h('aside', { className: 'sw-sidebar' },
       h('div', { className: 'sw-brand' },
-        h('span', { className: 'sw-brand-title' }, lang === 'zh' ? 'Bug 自动修复台' : 'Git Bugfix'),
+        h('span', { className: 'sw-brand-title' }, lang === 'zh' ? 'AI 缺陷自动修复台' : 'AI Bug Fix Workbench'),
         h('button', {
           type: 'button',
           className: 'sw-lang-btn',
@@ -168,17 +216,30 @@ export function App() {
       ),
       h('div', null,
         h('div', { className: 'sw-section-head', style: { marginBottom: '6px' } },
-          h('span', null, lang === 'zh' ? 'AI CLI 引擎' : 'AI CLI Engines'),
+          h('span', null, lang === 'zh' ? 'AI 引擎' : 'AI Engine'),
         ),
         h('div', { className: 'sw-engines' },
-          engines.map(engine => h('span', {
-            key: engine.id,
-            className: `sw-engine-pill${engine.available ? ' sw-engine-pill--on' : ''}`,
-            title: engine.available ? `${engine.label} ${engine.version}` : `${engine.label} (${lang === 'zh' ? '未检测到' : 'not found'})`,
-          },
-          h('span', { className: 'sw-engine-dot' }),
-          engine.id === 'claude' ? 'Claude' : (engine.id === 'codex' ? 'Codex' : 'Gemini'),
-          )),
+          engines.map(engine => {
+            const isSelected = selectedEngine === engine.id
+            const classes = [
+              'sw-engine-pill',
+              engine.available ? 'sw-engine-pill--on' : '',
+              isSelected ? 'sw-engine-pill--selected' : '',
+            ].filter(Boolean).join(' ')
+            return h('button', {
+              key: engine.id,
+              type: 'button',
+              disabled: !engine.available || engineBusy,
+              className: classes,
+              title: engine.available
+                ? `${engine.label} ${engine.version}`
+                : `${engine.label} (${lang === 'zh' ? '未检测到' : 'not found'})`,
+              onClick: () => void selectEngine(engine.id),
+            },
+            h('span', { className: 'sw-engine-dot' }),
+            engine.id === 'claude' ? 'Claude' : (engine.id === 'codex' ? 'Codex' : 'Gemini'),
+            )
+          }),
         ),
       ),
       h('div', { className: 'sw-section-head' },
@@ -222,7 +283,7 @@ export function App() {
             ),
           )
         : h('div', { className: 'sw-workbench' },
-            h(Workbench, { sessionId, useSessions }),
+            h(Workbench, { key: `${activeRoot}:${engineSync}`, sessionId, useSessions }),
           ),
       diffTab !== null && h('aside', { className: 'sw-diff-pane' },
         h('div', { className: 'sw-diff-head' },

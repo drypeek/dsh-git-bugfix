@@ -169,7 +169,7 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
         ),
         h('span', { className: 'bf-field-hint' }, t('settings.diagnoseModeHint')),
       ),
-      h('label', { className: 'bf-field' },
+      h('label', { className: 'bf-field bf-field--engine' },
         h('span', { className: 'bf-field-label' }, t('settings.subagentProvider')),
         h('select', {
           className: 'bf-select',

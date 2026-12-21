@@ -26,6 +26,30 @@ html, body, #root {
   --dsw-text-muted: #646a73;
   --dsw-accent: #18181b;
   --dsw-accent-text: #ffffff;
+  --dsw-alias-bg-base: #ffffff;
+  --dsw-alias-bg-layer-1: #f9fafb;
+  --dsw-alias-bg-layer-2: #f3f4f6;
+  --dsw-alias-border-l1: #e5e7eb;
+  --dsw-alias-border-l2: #d1d5db;
+  --dsw-alias-brand-primary: #18181b;
+  --dsw-alias-button-primary-fill: #18181b;
+  --dsw-alias-button-primary-hover: #27272a;
+  --dsw-alias-interactive-bg-hover: #eef0f4;
+  --dsw-alias-interactive-bg-hover-danger: rgba(220, 38, 38, 0.14);
+  --dsw-alias-label-primary: #111827;
+  --dsw-alias-label-primary-foreground: #ffffff;
+  --dsw-alias-label-secondary: #6b7280;
+  --dsw-alias-label-tertiary: #9ca3af;
+  --dsw-alias-state-business-primary: #2563eb;
+  --dsw-alias-state-error-primary: #dc2626;
+  --dsw-alias-state-success-primary: #16a34a;
+  --dsw-alias-state-warn-primary: #d97706;
+  --dsw-radius-sm: 6px;
+  --dsw-radius-md: 10px;
+  --dsh-code-font-size: 12px;
+}
+.sw-shell .bf-field--engine {
+  display: none;
 }
 .sw-sidebar {
   width: 260px;
@@ -94,16 +118,36 @@ html, body, #root {
   align-items: center;
   gap: 5px;
   font-size: 11px;
-  padding: 3px 8px;
+  font-weight: 500;
+  padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #d1d5db;
   background: #ffffff;
-  color: #6b7280;
+  color: #374151;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.sw-engine-pill:hover:not(:disabled) {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+.sw-engine-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .sw-engine-pill--on {
   border-color: #86efac;
   background: #f0fdf4;
   color: #166534;
+}
+.sw-engine-pill--selected {
+  border-color: #18181b;
+  background: #18181b;
+  color: #ffffff;
+}
+.sw-engine-pill--selected:hover:not(:disabled) {
+  background: #27272a;
+  border-color: #27272a;
 }
 .sw-engine-dot {
   width: 6px;
@@ -111,7 +155,8 @@ html, body, #root {
   border-radius: 50%;
   background: #d1d5db;
 }
-.sw-engine-pill--on .sw-engine-dot {
+.sw-engine-pill--on .sw-engine-dot,
+.sw-engine-pill--selected .sw-engine-dot {
   background: #22c55e;
 }
 .sw-repo-list {
