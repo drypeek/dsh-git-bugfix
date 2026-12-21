@@ -7,11 +7,12 @@ import { buildCliInvocation, parseCliOutput } from '../dist/lib/cli-agents/adapt
 import { createStandaloneServer } from '../dist/server/index.js'
 import { makeRepo } from './helpers.mjs'
 
-test('buildCliInvocation configures claude, codex, and agy CLIs', () => {
-  const claude = buildCliInvocation('claude', { prompt: 'fix bug' })
-  assert.equal(claude.command, 'claude')
-  assert.ok(claude.args.includes('stream-json'))
-  assert.equal(claude.stdinText, 'fix bug')
+test('buildCliInvocation configures opencode, codex, agy, and claude CLIs', () => {
+  const opencode = buildCliInvocation('opencode', { prompt: 'fix bug' })
+  assert.equal(opencode.command, 'opencode')
+  assert.ok(opencode.args.includes('run'))
+  assert.ok(opencode.args.includes('json'))
+  assert.equal(opencode.stdinText, 'fix bug')
 
   const codex = buildCliInvocation('codex', { prompt: 'fix bug' })
   assert.equal(codex.command, 'codex')
@@ -23,14 +24,20 @@ test('buildCliInvocation configures claude, codex, and agy CLIs', () => {
   assert.ok(agy.args.includes('-p'))
   assert.ok(agy.args.includes('stream-json'))
   assert.equal(agy.stdinText, 'fix bug')
+
+  const claude = buildCliInvocation('claude', { prompt: 'fix bug' })
+  assert.equal(claude.command, 'claude')
+  assert.ok(claude.args.includes('stream-json'))
+  assert.equal(claude.stdinText, 'fix bug')
 })
 
-test('parseCliOutput extracts final text from claude, codex, and agy JSON streams', () => {
-  const claudeStream = [
-    JSON.stringify({ type: 'system', subtype: 'init' }),
-    JSON.stringify({ type: 'result', result: 'done ```json\n{"status":"fixed"}\n```' }),
+test('parseCliOutput extracts final text from opencode, codex, agy, and claude JSON streams', () => {
+  const opencodeStream = [
+    JSON.stringify({ type: 'step_start' }),
+    JSON.stringify({ type: 'text', part: { text: 'opencode ' } }),
+    JSON.stringify({ type: 'text', part: { text: 'result' } }),
   ].join('\n')
-  assert.equal(parseCliOutput('claude', claudeStream), 'done ```json\n{"status":"fixed"}\n```')
+  assert.equal(parseCliOutput('opencode', opencodeStream), 'opencode result')
 
   const codexStream = [
     JSON.stringify({ type: 'thread.started' }),
@@ -42,6 +49,12 @@ test('parseCliOutput extracts final text from claude, codex, and agy JSON stream
     JSON.stringify({ type: 'message', role: 'assistant', content: 'agy result' }),
   ].join('\n')
   assert.equal(parseCliOutput('agy', agyStream), 'agy result')
+
+  const claudeStream = [
+    JSON.stringify({ type: 'system', subtype: 'init' }),
+    JSON.stringify({ type: 'result', result: 'done ```json\n{"status":"fixed"}\n```' }),
+  ].join('\n')
+  assert.equal(parseCliOutput('claude', claudeStream), 'done ```json\n{"status":"fixed"}\n```')
 
   assert.equal(parseCliOutput('codex', 'plain fallback output'), 'plain fallback output')
 })
@@ -77,7 +90,7 @@ test('standalone server enforces token auth and serves workspaces, engines, web.
     assert.equal(enginesRes.status, 200)
     const enginesJson = await enginesRes.json()
     assert.equal(enginesJson.ok, true)
-    assert.deepEqual(enginesJson.engines.map(e => e.id), ['claude', 'codex', 'agy'])
+    assert.deepEqual(enginesJson.engines.map(e => e.id), ['opencode', 'codex', 'agy', 'claude'])
 
     const wsRes = await fetch(`${base}/api/dsh-git-bugfix/workspaces`, { headers: { cookie } })
     const wsJson = await wsRes.json()

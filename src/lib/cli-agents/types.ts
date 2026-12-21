@@ -1,4 +1,4 @@
-export type CliEngineId = 'claude' | 'codex' | 'agy'
+export type CliEngineId = 'opencode' | 'codex' | 'agy' | 'claude'
 
 export interface CliEngineInfo {
   id: CliEngineId

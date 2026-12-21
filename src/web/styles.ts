@@ -48,7 +48,8 @@ html, body, #root {
   --dsw-radius-md: 10px;
   --dsh-code-font-size: 12px;
 }
-.sw-shell .bf-field--engine {
+.sw-shell .bf-field--engine,
+.sw-shell .bf-btn--shortcut {
   display: none;
 }
 .sw-sidebar {

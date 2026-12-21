@@ -10,10 +10,11 @@ export interface SettingsPanelProps {
   onCancel?: () => void
   onRescan?: () => void
   onRefreshBrief?: () => void
+  onCreateShortcut?: () => void
   incomplete: boolean
 }
 
-export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRefreshBrief, incomplete }: SettingsPanelProps) {
+export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRefreshBrief, onCreateShortcut, incomplete }: SettingsPanelProps) {
   const settings: NonNullable<ClientState['settings']> = state.settings ?? {
     parallel: 1,
     verify: false,
@@ -178,9 +179,10 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
           onChange: (event: any) => update('subagentProvider', event.target.value),
         },
         h('option', { value: 'spawn' }, t('settings.subagentProviderSpawn')),
-        h('option', { value: 'claude' }, t('settings.subagentProviderClaude')),
+        h('option', { value: 'opencode' }, t('settings.subagentProviderOpencode')),
         h('option', { value: 'codex' }, t('settings.subagentProviderCodex')),
         h('option', { value: 'agy' }, t('settings.subagentProviderAgy')),
+        h('option', { value: 'claude' }, t('settings.subagentProviderClaude')),
         ),
         h('span', { className: 'bf-field-hint' }, t('settings.subagentProviderHint')),
       ),
@@ -235,6 +237,12 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
     h('div', { className: 'bf-settings-actions' },
       h('button', { type: 'button', className: 'bf-btn bf-btn--primary', disabled: busy, onClick: save }, t('settings.save')),
       onCancel !== undefined && h('button', { type: 'button', className: 'bf-btn', disabled: busy, onClick: onCancel }, t('action.hideDetail')),
+      onCreateShortcut !== undefined && h('button', {
+        type: 'button',
+        className: 'bf-btn bf-btn--shortcut',
+        disabled: busy,
+        onClick: onCreateShortcut,
+      }, t('settings.createShortcut')),
     ),
   )
 }

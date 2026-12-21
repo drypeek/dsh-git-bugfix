@@ -437,6 +437,9 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
           if (bugs.length === 0) return
           void call(API.briefRefresh, {}, t('notice.briefRefreshed'))
         },
+        onCreateShortcut: () => {
+          void call(API.shortcut, {}, t('notice.shortcutCreated'))
+        },
         incomplete: ready === false,
       }),
       textImportOpen && data !== null && h(TextImportPanel, {

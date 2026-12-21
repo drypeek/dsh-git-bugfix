@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { detectCliEngines } from './lib/cli-agents/adapters.js'
 import type { CliEngineInfo } from './lib/cli-agents/types.js'
+import { createDesktopShortcut } from './lib/shortcut.js'
 import { createStandaloneServer } from './server/index.js'
 
 const DEFAULT_PORT = 3890
@@ -48,35 +49,6 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === '--cwd' && argv[i + 1]) cwd = path.resolve(argv[++i])
   }
   return { port, noOpen, appMode, foreground, serve, shortcut, readyFile, cwd, help }
-}
-
-async function createDesktopShortcut(): Promise<void> {
-  if (process.platform !== 'win32') {
-    console.log('Desktop shortcut creation is currently supported on Windows only. Run `git-bugfix --app` directly.')
-    return
-  }
-  const selfPath = fileURLToPath(import.meta.url)
-  const shortcutPath = path.join(os.homedir(), 'Desktop', 'AI 缺陷自动修复台.lnk')
-  const esc = (value: string) => value.replace(/'/g, "''")
-  const psScript = [
-    "$ws = New-Object -ComObject WScript.Shell;",
-    `$s = $ws.CreateShortcut('${esc(shortcutPath)}');`,
-    `$s.TargetPath = '${esc(process.execPath)}';`,
-    `$s.Arguments = '"${esc(selfPath)}" --app';`,
-    `$s.WorkingDirectory = '${esc(os.homedir())}';`,
-    '$s.WindowStyle = 7;',
-    "$s.Description = 'AI 缺陷自动修复台 (Git Bugfix Workbench)';",
-    '$s.Save();',
-  ].join(' ')
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-Command', psScript], {
-      stdio: 'inherit',
-      windowsHide: true,
-    })
-    child.once('error', reject)
-    child.once('exit', code => (code === 0 ? resolve() : reject(new Error(`powershell exited with ${code}`))))
-  })
-  console.log(`Desktop shortcut created: ${shortcutPath}`)
 }
 
 function openBrowser(url: string, appMode: boolean): void {
@@ -158,7 +130,8 @@ async function main() {
   }
 
   if (opts.shortcut) {
-    await createDesktopShortcut()
+    const created = await createDesktopShortcut(fileURLToPath(import.meta.url))
+    console.log(`Desktop shortcut created: ${created.path}`)
     return
   }
 

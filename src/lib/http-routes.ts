@@ -1,4 +1,5 @@
 import { Fixer, FixerError } from './fixer.js'
+import { createDesktopShortcut } from './shortcut.js'
 import type { CordisLogger, RequestFacts } from './types.js'
 
 const MAX_IMPORT_BYTES = 32 * 1024 * 1024
@@ -252,6 +253,11 @@ export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEnt
   })
 
   route('/api/dsh-git-bugfix/cleanup/dismiss', 'POST', 'json', async ({ facts }) => ({ ok: true, state: await fixer.dismissCleanup(facts) }))
+
+  route('/api/dsh-git-bugfix/shortcut', 'POST', 'json', async () => {
+    const created = await createDesktopShortcut()
+    return { ok: true, path: created.path }
+  })
 
   route('/api/dsh-git-bugfix/diff', 'GET', 'none', async ({ facts, params }) => {
     const key = params.get('key') ?? ''

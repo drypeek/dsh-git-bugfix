@@ -2,13 +2,14 @@ import { probeCommand, runCliProcess } from './process.js'
 import type { CliEngineId, CliEngineInfo, CliInvocation, CliRunOptions, CliRunResult } from './types.js'
 
 export const CLI_ENGINES: ReadonlyArray<{ id: CliEngineId; label: string; command: string }> = [
-  { id: 'claude', label: 'Claude Code CLI', command: 'claude' },
+  { id: 'opencode', label: 'OpenCode CLI', command: 'opencode' },
   { id: 'codex', label: 'Codex CLI', command: 'codex' },
   { id: 'agy', label: 'Antigravity CLI', command: 'agy' },
+  { id: 'claude', label: 'Claude Code CLI', command: 'claude' },
 ]
 
 export function isCliEngineId(value: unknown): value is CliEngineId {
-  return value === 'claude' || value === 'codex' || value === 'agy'
+  return value === 'opencode' || value === 'codex' || value === 'agy' || value === 'claude'
 }
 
 export async function detectCliEngines(): Promise<CliEngineInfo[]> {
@@ -25,6 +26,13 @@ export async function detectCliEngines(): Promise<CliEngineInfo[]> {
 }
 
 export function buildCliInvocation(engine: CliEngineId, { prompt }: { cwd?: string; prompt: string }): CliInvocation {
+  if (engine === 'opencode') {
+    return {
+      command: 'opencode',
+      args: ['run', '--format', 'json', '--auto'],
+      stdinText: prompt,
+    }
+  }
   if (engine === 'claude') {
     return {
       command: 'claude',
@@ -75,6 +83,23 @@ export function parseCliOutput(engine: CliEngineId, stdout: string): string {
     }
   }
   if (jsonLines.length === 0) return trimmed
+
+  if (engine === 'opencode') {
+    const parts: string[] = []
+    for (const ev of jsonLines) {
+      if (ev?.type === 'text') {
+        const chunk = typeof ev.part?.text === 'string'
+          ? ev.part.text
+          : (typeof ev.text === 'string' ? ev.text : collectTextFromContent(ev.content))
+        if (chunk !== '') parts.push(chunk)
+      } else if (ev?.type === 'message') {
+        const chunk = collectTextFromContent(ev.part?.text ?? ev.text ?? ev.content)
+        if (chunk !== '') parts.push(chunk)
+      }
+    }
+    if (parts.length > 0) return parts.join('').trim()
+    return trimmed
+  }
 
   if (engine === 'claude') {
     for (let i = jsonLines.length - 1; i >= 0; i -= 1) {

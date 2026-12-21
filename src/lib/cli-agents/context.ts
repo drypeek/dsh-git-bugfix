@@ -17,7 +17,7 @@ async function chooseEngine(requested: unknown): Promise<CliEngineId> {
   const detected = await detectCliEngines()
   const first = detected.find(item => item.available)
   if (!first) {
-    throw new Error('未检测到可用的 AI CLI（claude / codex / agy），请先安装至少一个并确保在 PATH 中可用')
+    throw new Error('未检测到可用的 AI CLI（opencode / codex / agy / claude），请先安装至少一个并确保在 PATH 中可用')
   }
   return first.id
 }

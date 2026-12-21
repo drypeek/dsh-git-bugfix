@@ -149,7 +149,7 @@ export function App() {
       .then(payload => {
         if (cancelled) return
         const saved = payload?.state?.settings?.subagentProvider
-        if (saved === 'claude' || saved === 'codex' || saved === 'agy') {
+        if (saved === 'opencode' || saved === 'codex' || saved === 'agy' || saved === 'claude') {
           setSelectedEngine(saved)
         } else {
           const first = engines.find(item => item.available)
@@ -284,7 +284,9 @@ export function App() {
               onClick: () => void selectEngine(engine.id),
             },
             h('span', { className: 'sw-engine-dot' }),
-            engine.id === 'claude' ? 'Claude' : (engine.id === 'codex' ? 'Codex' : 'Antigravity'),
+            engine.id === 'opencode'
+              ? 'OpenCode'
+              : (engine.id === 'codex' ? 'Codex' : (engine.id === 'agy' ? 'Antigravity' : 'Claude')),
             )
           }),
         ),

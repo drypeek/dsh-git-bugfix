@@ -33,6 +33,7 @@ export const API = {
   cleanupRetry: '/api/dsh-git-bugfix/cleanup/retry',
   cleanupOpen: '/api/dsh-git-bugfix/cleanup/open',
   cleanupDismiss: '/api/dsh-git-bugfix/cleanup/dismiss',
+  shortcut: '/api/dsh-git-bugfix/shortcut',
   settings: '/api/dsh-git-bugfix/settings',
   rescan: '/api/dsh-git-bugfix/rescan',
   briefRefresh: '/api/dsh-git-bugfix/brief/refresh',
