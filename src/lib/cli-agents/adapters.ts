@@ -4,11 +4,11 @@ import type { CliEngineId, CliEngineInfo, CliInvocation, CliRunOptions, CliRunRe
 export const CLI_ENGINES: ReadonlyArray<{ id: CliEngineId; label: string; command: string }> = [
   { id: 'claude', label: 'Claude Code CLI', command: 'claude' },
   { id: 'codex', label: 'Codex CLI', command: 'codex' },
-  { id: 'gemini', label: 'Gemini CLI', command: 'gemini' },
+  { id: 'agy', label: 'Antigravity CLI', command: 'agy' },
 ]
 
 export function isCliEngineId(value: unknown): value is CliEngineId {
-  return value === 'claude' || value === 'codex' || value === 'gemini'
+  return value === 'claude' || value === 'codex' || value === 'agy'
 }
 
 export async function detectCliEngines(): Promise<CliEngineInfo[]> {
@@ -40,8 +40,8 @@ export function buildCliInvocation(engine: CliEngineId, { prompt }: { cwd?: stri
     }
   }
   return {
-    command: 'gemini',
-    args: ['--output-format', 'stream-json', '--yolo'],
+    command: 'agy',
+    args: ['-p', '--output-format', 'stream-json', '--mode', 'auto'],
     stdinText: prompt,
   }
 }
@@ -109,9 +109,10 @@ export function parseCliOutput(engine: CliEngineId, stdout: string): string {
     return trimmed
   }
 
-  // Gemini stream-json
+  // Antigravity CLI (agy) stream-json
   for (let i = jsonLines.length - 1; i >= 0; i -= 1) {
     const ev = jsonLines[i]
+    if (typeof ev?.result === 'string' && ev.result.trim() !== '') return ev.result.trim()
     if (typeof ev?.response === 'string' && ev.response.trim() !== '') return ev.response.trim()
     if (typeof ev?.text === 'string' && (ev.type === 'message' || ev.type === 'result' || ev.role === 'assistant')) {
       if (ev.text.trim() !== '') return ev.text.trim()

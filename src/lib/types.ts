@@ -15,7 +15,7 @@ export type FixStatus =
 
 export type VerificationVerdict = 'pass' | 'fail' | 'none' | 'unknown'
 export type DiagnoseMode = 'ask_first' | 'thorough'
-export type SubagentProvider = 'spawn' | 'codex' | 'claude' | 'gemini'
+export type SubagentProvider = 'spawn' | 'codex' | 'claude' | 'agy'
 export type MergeKind = 'fix-apply' | 'integration-merge'
 export type ApplyMode = 'auto' | 'manual'
 

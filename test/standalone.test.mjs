@@ -7,7 +7,7 @@ import { buildCliInvocation, parseCliOutput } from '../dist/lib/cli-agents/adapt
 import { createStandaloneServer } from '../dist/server/index.js'
 import { makeRepo } from './helpers.mjs'
 
-test('buildCliInvocation configures claude, codex, and gemini CLIs', () => {
+test('buildCliInvocation configures claude, codex, and agy CLIs', () => {
   const claude = buildCliInvocation('claude', { prompt: 'fix bug' })
   assert.equal(claude.command, 'claude')
   assert.ok(claude.args.includes('stream-json'))
@@ -18,13 +18,14 @@ test('buildCliInvocation configures claude, codex, and gemini CLIs', () => {
   assert.ok(codex.args.includes('exec'))
   assert.equal(codex.stdinText, 'fix bug')
 
-  const gemini = buildCliInvocation('gemini', { prompt: 'fix bug' })
-  assert.equal(gemini.command, 'gemini')
-  assert.ok(gemini.args.includes('stream-json'))
-  assert.equal(gemini.stdinText, 'fix bug')
+  const agy = buildCliInvocation('agy', { prompt: 'fix bug' })
+  assert.equal(agy.command, 'agy')
+  assert.ok(agy.args.includes('-p'))
+  assert.ok(agy.args.includes('stream-json'))
+  assert.equal(agy.stdinText, 'fix bug')
 })
 
-test('parseCliOutput extracts final text from claude, codex, and gemini JSON streams', () => {
+test('parseCliOutput extracts final text from claude, codex, and agy JSON streams', () => {
   const claudeStream = [
     JSON.stringify({ type: 'system', subtype: 'init' }),
     JSON.stringify({ type: 'result', result: 'done ```json\n{"status":"fixed"}\n```' }),
@@ -37,10 +38,10 @@ test('parseCliOutput extracts final text from claude, codex, and gemini JSON str
   ].join('\n')
   assert.equal(parseCliOutput('codex', codexStream), 'codex result')
 
-  const geminiStream = [
-    JSON.stringify({ type: 'message', role: 'assistant', content: 'gemini result' }),
+  const agyStream = [
+    JSON.stringify({ type: 'message', role: 'assistant', content: 'agy result' }),
   ].join('\n')
-  assert.equal(parseCliOutput('gemini', geminiStream), 'gemini result')
+  assert.equal(parseCliOutput('agy', agyStream), 'agy result')
 
   assert.equal(parseCliOutput('codex', 'plain fallback output'), 'plain fallback output')
 })
@@ -76,7 +77,7 @@ test('standalone server enforces token auth and serves workspaces, engines, web.
     assert.equal(enginesRes.status, 200)
     const enginesJson = await enginesRes.json()
     assert.equal(enginesJson.ok, true)
-    assert.deepEqual(enginesJson.engines.map(e => e.id), ['claude', 'codex', 'gemini'])
+    assert.deepEqual(enginesJson.engines.map(e => e.id), ['claude', 'codex', 'agy'])
 
     const wsRes = await fetch(`${base}/api/dsh-git-bugfix/workspaces`, { headers: { cookie } })
     const wsJson = await wsRes.json()

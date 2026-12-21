@@ -28,8 +28,8 @@ export function normalizeDiagnoseMode(value: unknown): 'ask_first' | 'thorough' 
   return value === 'thorough' ? 'thorough' : 'ask_first'
 }
 
-export function normalizeSubagentProvider(value: unknown): 'spawn' | 'codex' | 'claude' | 'gemini' {
-  if (value === 'codex' || value === 'claude' || value === 'gemini') return value
+export function normalizeSubagentProvider(value: unknown): 'spawn' | 'codex' | 'claude' | 'agy' {
+  if (value === 'codex' || value === 'claude' || value === 'agy') return value
   return 'spawn'
 }
 

@@ -180,7 +180,7 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
         h('option', { value: 'spawn' }, t('settings.subagentProviderSpawn')),
         h('option', { value: 'claude' }, t('settings.subagentProviderClaude')),
         h('option', { value: 'codex' }, t('settings.subagentProviderCodex')),
-        h('option', { value: 'gemini' }, t('settings.subagentProviderGemini')),
+        h('option', { value: 'agy' }, t('settings.subagentProviderAgy')),
         ),
         h('span', { className: 'bf-field-hint' }, t('settings.subagentProviderHint')),
       ),
