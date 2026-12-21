@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { FixerError } from '../errors.js'
 import { removeAttachment } from '../paths.js'
-import { clampParallel, normalizeDiagnoseMode, normalizeSubagentProvider, snapshot } from '../state.js'
+import { clampParallel, normalizeDiagnoseMode, normalizeSubagentModel, normalizeSubagentModels, normalizeSubagentProvider, snapshot } from '../state.js'
 import { readBugList } from '../xlsx.js'
 import { cleanupBugAttachments, saveBugImages } from './attachments.js'
 import { cleanupDefectArtifacts, recordCleanupWarning, safeDeleteBranch, safeRemoveWorktree } from './cleanup.js'
@@ -171,7 +171,23 @@ export async function updateRepoSettings(host: FixerHost, record: any, change: R
   if (change.verify !== undefined) record.settings.verify = change.verify === true
   if (change.autoApply !== undefined) record.settings.autoApply = change.autoApply === true
   if (change.diagnoseMode !== undefined) record.settings.diagnoseMode = normalizeDiagnoseMode(change.diagnoseMode)
-  if (change.subagentProvider !== undefined) record.settings.subagentProvider = normalizeSubagentProvider(change.subagentProvider)
+  const modelsMap = normalizeSubagentModels(record.settings.subagentModels)
+  if (change.subagentProvider !== undefined) {
+    const prevProvider = record.settings.subagentProvider
+    const nextProvider = normalizeSubagentProvider(change.subagentProvider)
+    record.settings.subagentProvider = nextProvider
+    if (nextProvider !== prevProvider && change.subagentModel === undefined) {
+      record.settings.subagentModel = nextProvider === 'spawn' ? '' : (modelsMap[nextProvider] ?? '')
+    }
+  }
+  if (change.subagentModel !== undefined) {
+    const nextModel = normalizeSubagentModel(change.subagentModel)
+    record.settings.subagentModel = nextModel
+    if (record.settings.subagentProvider !== 'spawn') {
+      modelsMap[record.settings.subagentProvider] = nextModel
+    }
+  }
+  record.settings.subagentModels = modelsMap
   if (change.skillPath !== undefined) {
     const requested = typeof change.skillPath === 'string' ? change.skillPath : ''
     record.settings.skillPath = record.skills.some((skill: any) => skill.path === requested) ? requested : ''

@@ -8,6 +8,19 @@ export interface CliEngineInfo {
   version: string
 }
 
+export interface CliModelOption {
+  id: string
+  label: string
+}
+
+export interface CliModelsResult {
+  engine: CliEngineId
+  source: 'cli' | 'alias' | 'manual'
+  defaultModel: string
+  models: CliModelOption[]
+  error?: string
+}
+
 export interface CliInvocation {
   command: string
   args: string[]
@@ -17,6 +30,7 @@ export interface CliInvocation {
 export interface CliRunOptions {
   cwd: string
   prompt: string
+  model?: string
   signal?: AbortSignal
   timeoutMs?: number
 }

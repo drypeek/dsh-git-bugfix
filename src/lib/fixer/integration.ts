@@ -49,6 +49,7 @@ import {
   parentModel,
   providerCapabilities,
   resolveParentAgent,
+  resolveSubagentModel,
   resolveSubagentProvider,
 } from './subagent.js'
 
@@ -687,6 +688,7 @@ export async function runResolveMergeWithAi(
       parent,
       signal: controller.signal,
       model: caps.agentOptions ? model : undefined,
+      cliModel: resolveSubagentModel(record),
       outputSchema: OUTPUT_SCHEMA,
       capabilities: caps,
     }))

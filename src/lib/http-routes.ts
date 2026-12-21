@@ -236,6 +236,7 @@ export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEnt
       autoApply: body?.autoApply,
       diagnoseMode: body?.diagnoseMode,
       subagentProvider: body?.subagentProvider,
+      subagentModel: body?.subagentModel,
     }),
   }))
 

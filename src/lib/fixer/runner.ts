@@ -39,6 +39,7 @@ import {
   parentModel,
   providerCapabilities,
   resolveParentAgent,
+  resolveSubagentModel,
   resolveSubagentProvider,
 } from './subagent.js'
 
@@ -585,6 +586,7 @@ export async function runFix(
     parent,
     signal,
     model,
+    cliModel: resolveSubagentModel(record),
     outputSchema: OUTPUT_SCHEMA,
     capabilities: caps,
   }))

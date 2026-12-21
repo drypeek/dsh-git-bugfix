@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { detectCliEngines } from '../lib/cli-agents/adapters.js'
+import { detectCliEngines, isCliEngineId, listCliModels } from '../lib/cli-agents/adapters.js'
 import { createStandaloneContext } from '../lib/cli-agents/context.js'
 import { Fixer, FixerError } from '../lib/fixer.js'
 import { hasActiveFixes } from '../lib/fixer/runtime.js'
@@ -355,6 +355,18 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       if (method === 'GET' && pathname === '/api/dsh-git-bugfix/engines') {
         const engines = await detectCliEngines()
         await sendWebResponse(res, jsonResponse({ ok: true, engines }))
+        return
+      }
+
+      if (method === 'GET' && pathname === '/api/dsh-git-bugfix/engines/models') {
+        const engine = parsedUrl.searchParams.get('engine') ?? ''
+        const refresh = parsedUrl.searchParams.get('refresh') === '1'
+        if (!isCliEngineId(engine)) {
+          await sendWebResponse(res, jsonResponse({ ok: false, code: 'invalid-engine', error: '无效的 AI 引擎' }, 400))
+          return
+        }
+        const result = await listCliModels(engine, { refresh })
+        await sendWebResponse(res, jsonResponse({ ok: true, ...result }))
         return
       }
 

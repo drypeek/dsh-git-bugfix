@@ -45,6 +45,7 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
     },
     async startActivation(spec: {
       provider?: string
+      cliModel?: string
       cwd: string
       prompt: unknown
       signal?: AbortSignal
@@ -61,6 +62,7 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
       const result = runCliAgent(engine, {
         cwd: spec.cwd,
         prompt: promptText,
+        model: spec.cliModel,
         signal: controller.signal,
       }).then(res => {
         if (spec.signal) spec.signal.removeEventListener('abort', onOuterAbort)

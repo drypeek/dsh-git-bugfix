@@ -93,6 +93,8 @@ export interface RepoSettings {
   verify: boolean
   diagnoseMode: DiagnoseMode
   subagentProvider: SubagentProvider
+  subagentModel?: string
+  subagentModels?: Record<string, string>
   skillPath: string
   baseBranch: string
   commitTemplate: string

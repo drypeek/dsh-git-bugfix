@@ -20,6 +20,19 @@ interface EngineInfo {
   version: string
 }
 
+interface ModelOption {
+  id: string
+  label: string
+}
+
+interface EngineModelsInfo {
+  engine: string
+  source: 'cli' | 'alias' | 'manual'
+  defaultModel: string
+  models: ModelOption[]
+  error?: string
+}
+
 interface DirectoryEntry {
   name: string
   path: string
@@ -39,6 +52,12 @@ export function App() {
   const [activeRoot, setActiveRoot] = useState('')
   const [engines, setEngines] = useState<EngineInfo[]>([])
   const [selectedEngine, setSelectedEngine] = useState('')
+  const [selectedModel, setSelectedModel] = useState('')
+  const [modelMemory, setModelMemory] = useState<Record<string, string>>({})
+  const [modelsData, setModelsData] = useState<EngineModelsInfo | null>(null)
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [customMode, setCustomMode] = useState(false)
+  const [customModelInput, setCustomModelInput] = useState('')
   const [engineBusy, setEngineBusy] = useState(false)
   const [engineError, setEngineError] = useState('')
   const [diffTab, setDiffTab] = useState<OpenDiffTab | null>(null)
@@ -154,10 +173,38 @@ export function App() {
     }
   }, [])
 
+  const loadModels = useCallback(async (engineId: string, refresh = false) => {
+    if (engineId === '') {
+      setModelsData(null)
+      return
+    }
+    setModelsLoading(true)
+    try {
+      const res = await fetch(`/api/dsh-git-bugfix/engines/models?engine=${encodeURIComponent(engineId)}${refresh ? '&refresh=1' : ''}`)
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.ok === true) {
+        setModelsData({
+          engine: data.engine ?? engineId,
+          source: data.source === 'cli' || data.source === 'alias' ? data.source : 'manual',
+          defaultModel: typeof data.defaultModel === 'string' ? data.defaultModel : '',
+          models: Array.isArray(data.models) ? data.models : [],
+          ...(typeof data.error === 'string' && data.error !== '' ? { error: data.error } : {}),
+        })
+      } else {
+        setModelsData({ engine: engineId, source: 'manual', defaultModel: '', models: [], error: data?.error ?? `HTTP ${res.status}` })
+      }
+    } catch (error) {
+      setModelsData({ engine: engineId, source: 'manual', defaultModel: '', models: [], error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setModelsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (activeRoot === '') {
       const first = engines.find(item => item.available)
       setSelectedEngine(first?.id ?? '')
+      setSelectedModel('')
       return
     }
     let cancelled = false
@@ -167,25 +214,54 @@ export function App() {
       .then(payload => {
         if (cancelled) return
         const saved = payload?.state?.settings?.subagentProvider
+        const savedModel = typeof payload?.state?.settings?.subagentModel === 'string' ? payload.state.settings.subagentModel : ''
+        const rawMap = payload?.state?.settings?.subagentModels
+        const savedMap: Record<string, string> = rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap) ? rawMap : {}
+        setModelMemory(savedMap)
         if (saved === 'opencode' || saved === 'codex' || saved === 'agy' || saved === 'claude') {
           setSelectedEngine(saved)
+          const activeModel = savedModel || savedMap[saved] || ''
+          setSelectedModel(activeModel)
+          setCustomModelInput(activeModel)
         } else {
           const first = engines.find(item => item.available)
-          setSelectedEngine(first?.id ?? '')
+          const fallbackId = first?.id ?? ''
+          const fallbackModel = fallbackId !== '' ? (savedMap[fallbackId] ?? '') : ''
+          setSelectedEngine(fallbackId)
+          setSelectedModel(fallbackModel)
+          setCustomModelInput(fallbackModel)
         }
       })
       .catch(() => {
         if (cancelled) return
         const first = engines.find(item => item.available)
         setSelectedEngine(first?.id ?? '')
+        setSelectedModel('')
+        setCustomModelInput('')
       })
     return () => { cancelled = true }
   }, [activeRoot, engines])
 
+  useEffect(() => {
+    const info = engines.find(item => item.id === selectedEngine)
+    if (!selectedEngine || !info?.available) {
+      setModelsData(null)
+      setModelsLoading(false)
+      return
+    }
+    setCustomMode(false)
+    void loadModels(selectedEngine, false)
+  }, [selectedEngine, engines, loadModels])
+
   const selectEngine = useCallback(async (engineId: string) => {
-    const previous = selectedEngine
+    const previousEngine = selectedEngine
+    const previousModel = selectedModel
+    const remembered = modelMemory[engineId] ?? ''
     setEngineError('')
     setSelectedEngine(engineId)
+    setSelectedModel(remembered)
+    setCustomModelInput(remembered)
+    setCustomMode(false)
     if (activeRoot === '') return
     setEngineBusy(true)
     try {
@@ -197,16 +273,71 @@ export function App() {
       })
       const data = await res.json().catch(() => null)
       if (!res.ok || data?.ok !== true) {
-        setSelectedEngine(previous)
+        setSelectedEngine(previousEngine)
+        setSelectedModel(previousModel)
+        setCustomModelInput(previousModel)
         setEngineError(data?.error ?? `HTTP ${res.status}`)
+      } else if (data?.state?.settings) {
+        const nextModel = typeof data.state.settings.subagentModel === 'string' ? data.state.settings.subagentModel : ''
+        setSelectedModel(nextModel)
+        setCustomModelInput(nextModel)
+        if (data.state.settings.subagentModels && typeof data.state.settings.subagentModels === 'object') {
+          setModelMemory(data.state.settings.subagentModels)
+        }
       }
     } catch (error) {
-      setSelectedEngine(previous)
+      setSelectedEngine(previousEngine)
+      setSelectedModel(previousModel)
+      setCustomModelInput(previousModel)
       setEngineError(error instanceof Error ? error.message : String(error))
     } finally {
       setEngineBusy(false)
     }
-  }, [activeRoot, selectedEngine])
+  }, [activeRoot, modelMemory, selectedEngine, selectedModel])
+
+  const selectModel = useCallback(async (modelValue: string) => {
+    const trimmed = modelValue.trim()
+    const previous = selectedModel
+    const previousMap = modelMemory
+    setEngineError('')
+    setSelectedModel(trimmed)
+    setCustomModelInput(trimmed)
+    if (selectedEngine !== '') {
+      setModelMemory(prev => ({ ...prev, [selectedEngine]: trimmed }))
+    }
+    if (activeRoot === '') return
+    setEngineBusy(true)
+    try {
+      const sid = `standalone:${activeRoot}`
+      const res = await fetch('/api/dsh-git-bugfix/settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, cwd: activeRoot, subagentProvider: selectedEngine, subagentModel: trimmed }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || data?.ok !== true) {
+        setSelectedModel(previous)
+        setCustomModelInput(previous)
+        setModelMemory(previousMap)
+        setEngineError(data?.error ?? `HTTP ${res.status}`)
+      } else if (data?.state?.settings?.subagentModels && typeof data.state.settings.subagentModels === 'object') {
+        setModelMemory(data.state.settings.subagentModels)
+      }
+    } catch (error) {
+      setSelectedModel(previous)
+      setCustomModelInput(previous)
+      setModelMemory(previousMap)
+      setEngineError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setEngineBusy(false)
+    }
+  }, [activeRoot, modelMemory, selectedEngine, selectedModel])
+
+  const refreshEnginesAndModels = useCallback(() => {
+    setEngineError('')
+    void loadEngines()
+    if (selectedEngine !== '') void loadModels(selectedEngine, true)
+  }, [loadEngines, loadModels, selectedEngine])
 
   const browse = useCallback(async (dirPath: string) => {
     setModalError('')
@@ -301,36 +432,113 @@ export function App() {
           onClick: () => setLang(prev => (prev === 'zh' ? 'en' : 'zh')),
         }, lang === 'zh' ? 'EN' : '中'),
       ),
-      h('div', null,
-        h('div', { className: 'sw-section-head', style: { marginBottom: '6px' } },
-          h('span', null, lang === 'zh' ? 'AI 引擎' : 'AI Engine'),
+      h('div', { className: 'sw-engine-card' },
+        h('div', { className: 'sw-engine-card-head' },
+          h('span', { className: 'sw-engine-card-title' }, lang === 'zh' ? 'AI 引擎与模型' : 'AI Engine & Model'),
+          h('button', {
+            type: 'button',
+            className: 'sw-icon-btn',
+            disabled: engineBusy || modelsLoading,
+            title: lang === 'zh' ? '刷新引擎与模型列表' : 'Refresh engines and models',
+            onClick: refreshEnginesAndModels,
+          }, '↻'),
         ),
-        h('div', { className: 'sw-engines' },
+        h('select', {
+          className: 'sw-select',
+          'aria-label': lang === 'zh' ? 'AI CLI 引擎' : 'AI CLI engine',
+          value: selectedEngine,
+          disabled: engineBusy || engines.length === 0,
+          onChange: (event: any) => void selectEngine(event.target.value),
+        },
+          engines.length === 0 && h('option', { value: '' }, lang === 'zh' ? '正在检测 CLI…' : 'Detecting CLIs...'),
           engines.map(engine => {
-            const isSelected = selectedEngine === engine.id
-            const classes = [
-              'sw-engine-pill',
-              engine.available ? 'sw-engine-pill--on' : '',
-              isSelected ? 'sw-engine-pill--selected' : '',
-            ].filter(Boolean).join(' ')
-            return h('button', {
-              key: engine.id,
-              type: 'button',
-              disabled: !engine.available || engineBusy,
-              className: classes,
-              title: engine.available
-                ? `${engine.label} ${engine.version}`
-                : `${engine.label} (${lang === 'zh' ? '未检测到' : 'not found'})`,
-              onClick: () => void selectEngine(engine.id),
-            },
-            h('span', { className: 'sw-engine-dot' }),
-            engine.id === 'opencode'
+            const name = engine.id === 'opencode'
               ? 'OpenCode'
-              : (engine.id === 'codex' ? 'Codex' : (engine.id === 'agy' ? 'Antigravity' : 'Claude')),
-            )
+              : (engine.id === 'codex' ? 'Codex' : (engine.id === 'agy' ? 'Antigravity' : 'Claude Code'))
+            const suffix = engine.available
+              ? (engine.version ? ` (${engine.version})` : '')
+              : ` (${lang === 'zh' ? '未检测到' : 'not found'})`
+            return h('option', {
+              key: engine.id,
+              value: engine.id,
+              disabled: !engine.available,
+            }, `${engine.available ? '●' : '○'} ${name}${suffix}`)
           }),
         ),
-        engineError !== '' && h('div', { className: 'sw-err', style: { marginTop: '4px' } }, engineError),
+        selectedEngine !== '' && (modelsLoading
+          ? h('select', { className: 'sw-select', disabled: true, value: '' },
+              h('option', { value: '' }, lang === 'zh' ? '正在读取模型列表…' : 'Loading models...'),
+            )
+          : (() => {
+              const list = modelsData?.engine === selectedEngine ? modelsData.models : []
+              const defaultModel = modelsData?.engine === selectedEngine ? modelsData.defaultModel : ''
+              const hasSelectedInList = selectedModel === '' || list.some(item => item.id === selectedModel)
+              const showCustomInput = customMode || list.length === 0
+              const defaultLabel = defaultModel !== ''
+                ? (lang === 'zh' ? `CLI 默认 (${defaultModel})` : `CLI default (${defaultModel})`)
+                : (lang === 'zh' ? 'CLI 默认' : 'CLI default')
+              return h('div', { className: 'sw-engine-model-box' },
+                list.length > 0 && h('select', {
+                  className: 'sw-select',
+                  'aria-label': lang === 'zh' ? '模型' : 'Model',
+                  disabled: engineBusy,
+                  value: showCustomInput ? '__custom__' : selectedModel,
+                  onChange: (event: any) => {
+                    const value = event.target.value
+                    if (value === '__custom__') {
+                      setCustomMode(true)
+                      setCustomModelInput(selectedModel)
+                    } else {
+                      setCustomMode(false)
+                      void selectModel(value)
+                    }
+                  },
+                },
+                  h('option', { value: '' }, defaultLabel),
+                  !hasSelectedInList && selectedModel !== '' && h('option', { value: selectedModel }, selectedModel),
+                  list.map(item => h('option', { key: item.id, value: item.id }, item.label)),
+                  h('option', { value: '__custom__' }, lang === 'zh' ? '自定义模型…' : 'Custom model...'),
+                ),
+                showCustomInput && h('div', { className: 'sw-model-custom' },
+                  h('input', {
+                    className: 'sw-input sw-input--sm',
+                    value: customModelInput,
+                    disabled: engineBusy,
+                    placeholder: lang === 'zh' ? '输入模型名，留空走默认' : 'Model name (blank = default)',
+                    onChange: (event: any) => setCustomModelInput(event.target.value),
+                    onKeyDown: (event: any) => {
+                      if (event.key === 'Enter') void selectModel(customModelInput)
+                    },
+                  }),
+                  h('button', {
+                    type: 'button',
+                    className: 'sw-secondary-btn sw-btn--sm',
+                    disabled: engineBusy,
+                    onClick: () => void selectModel(customModelInput),
+                  }, lang === 'zh' ? '应用' : 'Apply'),
+                ),
+              )
+            })()),
+        (() => {
+          if (modelsLoading || !modelsData || modelsData.engine !== selectedEngine) return null
+          if (modelsData.error) return h('div', { className: 'sw-engine-hint sw-err' }, modelsData.error)
+          if (modelsData.source === 'cli') {
+            return h('div', { className: 'sw-engine-hint' },
+              lang === 'zh' ? `已从 CLI 读取 ${modelsData.models.length} 个模型` : `Loaded ${modelsData.models.length} models from CLI`,
+            )
+          }
+          if (modelsData.source === 'alias') {
+            return h('div', { className: 'sw-engine-hint' },
+              lang === 'zh' ? '官方别名，也可选择「自定义模型…」手填完整名' : 'CLI aliases; pick Custom to enter a full model ID',
+            )
+          }
+          return h('div', { className: 'sw-engine-hint' },
+            lang === 'zh'
+              ? (modelsData.defaultModel ? `CLI 默认：${modelsData.defaultModel}，可手填覆盖` : '此 CLI 无列出命令，可手填模型名或留空走默认')
+              : (modelsData.defaultModel ? `CLI default: ${modelsData.defaultModel}` : 'Enter a model ID or leave blank for CLI default'),
+          )
+        })(),
+        engineError !== '' && h('div', { className: 'sw-err' }, engineError),
       ),
       h('div', { className: 'sw-section-head' },
         h('span', null, lang === 'zh' ? '项目仓库' : 'Repositories'),

@@ -22,6 +22,8 @@ import {
   normalizeBug,
   normalizeDiagnoseMode,
   normalizeOwnedBranches,
+  normalizeSubagentModel,
+  normalizeSubagentModels,
   normalizeSubagentProvider,
   STATE_DIR,
   STATE_VERSION,
@@ -112,6 +114,11 @@ export class RepoStore {
       autoApply: stored?.settings?.autoApply !== false,
       diagnoseMode: normalizeDiagnoseMode(stored?.settings?.diagnoseMode),
       subagentProvider: normalizeSubagentProvider(stored?.settings?.subagentProvider),
+      subagentModel: normalizeSubagentModel(stored?.settings?.subagentModel),
+      subagentModels: normalizeSubagentModels(stored?.settings?.subagentModels),
+    }
+    if (settings.subagentProvider !== 'spawn' && settings.subagentModel !== '' && settings.subagentModels[settings.subagentProvider] === undefined) {
+      settings.subagentModels[settings.subagentProvider] = settings.subagentModel
     }
     const bugs = Array.isArray(stored?.bugs)
       ? stored.bugs.filter((bug: any) => bug !== null && typeof bug === 'object' && typeof bug.key === 'string').map(normalizeBug)

@@ -62,6 +62,7 @@ function runRaw(
   args: string[],
   timeoutMs: number,
   windowsVerbatimArguments = false,
+  maxBytes = 4096,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise(resolve => {
     let stdout = ''
@@ -90,10 +91,10 @@ function runRaw(
       killTimer.unref?.()
     }, timeoutMs)
     child.stdout?.on('data', chunk => {
-      if (stdout.length < 4096) stdout += chunk
+      if (stdout.length < maxBytes) stdout += chunk
     })
     child.stderr?.on('data', chunk => {
-      if (stderr.length < 4096) stderr += chunk
+      if (stderr.length < maxBytes) stderr += chunk
     })
     child.on('error', () => finish(1))
     child.on('close', code => finish(code ?? 1))
@@ -121,6 +122,24 @@ export async function probeCommand(command: string, timeoutMs = 3000): Promise<{
     .map(item => item.trim())
     .find(Boolean) ?? ''
   return { available: true, version: line.slice(0, 80) }
+}
+
+export async function runCliCapture(
+  command: string,
+  args: string[],
+  timeoutMs = 10_000,
+): Promise<{ code: number; stdout: string; stderr: string; notFound?: boolean }> {
+  const maxBytes = 256 * 1024
+  if (process.platform === 'win32') {
+    const resolved = await resolveWindowsSpawn(command, args)
+    if (!resolved) return { code: 127, stdout: '', stderr: '', notFound: true }
+    return runRaw(resolved.file, resolved.args, timeoutMs, resolved.windowsVerbatimArguments === true, maxBytes)
+  }
+  const found = await runRaw('which', [command], 3000)
+  if (found.code !== 0 || found.stdout.trim() === '') {
+    return { code: 127, stdout: '', stderr: '', notFound: true }
+  }
+  return runRaw(command, args, timeoutMs, false, maxBytes)
 }
 
 export async function runCliProcess({

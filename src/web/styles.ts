@@ -109,56 +109,95 @@ html, body, #root {
   background: #eef2ff;
   border-color: #93c5fd;
 }
-.sw-engines {
+.sw-engine-card {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+.sw-engine-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
 }
-.sw-engine-pill {
+.sw-engine-card-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b7280;
+  letter-spacing: 0.02em;
+}
+.sw-icon-btn {
+  width: 22px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 500;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid #d1d5db;
-  background: #ffffff;
-  color: #374151;
+  justify-content: center;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  color: #4b5563;
+  border-radius: 6px;
+  font-size: 12px;
   cursor: pointer;
-  transition: all 0.12s ease;
+  padding: 0;
 }
-.sw-engine-pill:hover:not(:disabled) {
-  background: #f3f4f6;
-  border-color: #9ca3af;
+.sw-icon-btn:hover:not(:disabled) {
+  background: #eef0f4;
+  border-color: #d1d5db;
+  color: #111827;
 }
-.sw-engine-pill:disabled {
+.sw-icon-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.sw-engine-pill--on {
-  border-color: #86efac;
-  background: #f0fdf4;
-  color: #166534;
+.sw-select {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #111827;
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
 }
-.sw-engine-pill--selected {
+.sw-select:focus {
   border-color: #18181b;
-  background: #18181b;
-  color: #ffffff;
 }
-.sw-engine-pill--selected:hover:not(:disabled) {
-  background: #27272a;
-  border-color: #27272a;
+.sw-select:disabled {
+  background: #f3f4f6;
+  color: #6b7280;
+  cursor: not-allowed;
 }
-.sw-engine-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #d1d5db;
+.sw-engine-model-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-.sw-engine-pill--on .sw-engine-dot,
-.sw-engine-pill--selected .sw-engine-dot {
-  background: #22c55e;
+.sw-model-custom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sw-input--sm {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 8px;
+}
+.sw-btn--sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.sw-engine-hint {
+  font-size: 11px;
+  color: #6b7280;
+  line-height: 1.4;
 }
 .sw-repo-list {
   flex: 1;

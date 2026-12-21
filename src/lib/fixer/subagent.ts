@@ -1,5 +1,5 @@
 import { FixerError } from '../errors.js'
-import { normalizeSubagentProvider } from '../state.js'
+import { normalizeSubagentModel, normalizeSubagentProvider } from '../state.js'
 import type { CordisContext, SubagentProvider } from '../types.js'
 import { BRIEF_SCHEMA, type FixerHost, withTimeout } from './runtime.js'
 
@@ -7,6 +7,10 @@ export const SUBAGENT_PROVIDER: SubagentProvider = 'spawn'
 
 export function resolveSubagentProvider(record: any): SubagentProvider {
   return normalizeSubagentProvider(record?.settings?.subagentProvider)
+}
+
+export function resolveSubagentModel(record: any): string {
+  return normalizeSubagentModel(record?.settings?.subagentModel)
 }
 
 export function looksLikePermissionIssue(text: unknown): boolean {
@@ -188,7 +192,7 @@ export function providerCapabilities(ctx: CordisContext | undefined, provider: S
   return { outputSchema: isSpawn, agentOptions: isSpawn }
 }
 
-export function buildActivationSpec({ provider, label, cwd, prompt, parent, signal, model, outputSchema, capabilities }: {
+export function buildActivationSpec({ provider, label, cwd, prompt, parent, signal, model, cliModel, outputSchema, capabilities }: {
   provider: SubagentProvider
   label: string
   cwd: string
@@ -196,6 +200,7 @@ export function buildActivationSpec({ provider, label, cwd, prompt, parent, sign
   parent: unknown
   signal: AbortSignal
   model?: { provider: string; model: string; reasoningEffort?: string | null }
+  cliModel?: string
   outputSchema?: unknown
   capabilities?: { outputSchema: boolean; agentOptions: boolean }
 }): Record<string, unknown> {
@@ -208,6 +213,7 @@ export function buildActivationSpec({ provider, label, cwd, prompt, parent, sign
     prompt: [{ type: 'text', text: prompt }],
     parent,
     signal,
+    ...(provider !== SUBAGENT_PROVIDER && cliModel ? { cliModel } : {}),
     ...(caps.outputSchema && outputSchema !== undefined ? { outputSchema } : {}),
     ...(caps.agentOptions && model !== undefined
       ? {
@@ -424,6 +430,7 @@ export async function ensureRepoBrief(
         parent,
         signal: controller.signal,
         model,
+        cliModel: resolveSubagentModel(record),
         outputSchema: BRIEF_SCHEMA,
         capabilities: caps,
       }))

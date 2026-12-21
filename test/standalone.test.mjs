@@ -3,7 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { buildCliInvocation, parseCliOutput } from '../dist/lib/cli-agents/adapters.js'
+import {
+  buildCliInvocation,
+  extractOpenCodeError,
+  parseAgyModels,
+  parseCliOutput,
+  parseCodexModelsJson,
+  parseOpenCodeModels,
+} from '../dist/lib/cli-agents/adapters.js'
 import { createStandaloneServer } from '../dist/server/index.js'
 import { makeRepo } from './helpers.mjs'
 
@@ -17,6 +24,7 @@ test('buildCliInvocation configures opencode, codex, agy, and claude CLIs', () =
   const codex = buildCliInvocation('codex', { prompt: 'fix bug' })
   assert.equal(codex.command, 'codex')
   assert.ok(codex.args.includes('exec'))
+  assert.ok(codex.args.includes('--approve-for-me'))
   assert.equal(codex.stdinText, 'fix bug')
 
   const agy = buildCliInvocation('agy', { prompt: 'fix bug' })
@@ -29,6 +37,75 @@ test('buildCliInvocation configures opencode, codex, agy, and claude CLIs', () =
   assert.equal(claude.command, 'claude')
   assert.ok(claude.args.includes('stream-json'))
   assert.equal(claude.stdinText, 'fix bug')
+
+  const opencodeModel = buildCliInvocation('opencode', { prompt: 'fix bug', model: 'deepseek/deepseek-v4-pro' })
+  assert.deepEqual(opencodeModel.args.slice(-2), ['-m', 'deepseek/deepseek-v4-pro'])
+
+  const codexModel = buildCliInvocation('codex', { prompt: 'fix bug', model: 'o4-mini' })
+  assert.deepEqual(codexModel.args.slice(-3), ['-m', 'o4-mini', '-'])
+
+  const agyModel = buildCliInvocation('agy', { prompt: 'fix bug', model: 'gemini-4-neon-high' })
+  assert.deepEqual(agyModel.args.slice(-2), ['--model', 'gemini-4-neon-high'])
+
+  const claudeModel = buildCliInvocation('claude', { prompt: 'fix bug', model: 'sonnet' })
+  assert.deepEqual(claudeModel.args.slice(-2), ['--model', 'sonnet'])
+})
+
+test('parseOpenCodeModels, parseAgyModels, and extractOpenCodeError handle real CLI output', () => {
+  const ocModels = parseOpenCodeModels([
+    'INFO loading providers',
+    'opencode/big-pickle',
+    'deepseek/deepseek-v4-pro',
+    'deepseek/deepseek-v4-pro',
+    'zai-coding-plan/glm-5.4',
+  ].join('\n'))
+  assert.deepEqual(ocModels, [
+    { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+    { id: 'deepseek/deepseek-v4-pro', label: 'deepseek/deepseek-v4-pro' },
+    { id: 'zai-coding-plan/glm-5.4', label: 'zai-coding-plan/glm-5.4' },
+  ])
+
+  const agyModels = parseAgyModels([
+    'Fetching available models...',
+    'gemini-4-neon-high\tGemini Neon (High)',
+    'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)',
+    'gemini-4-neon-high\tDuplicate',
+  ].join('\n'))
+  assert.deepEqual(agyModels, [
+    { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' },
+    { id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)' },
+  ])
+
+  const codexModels = parseCodexModelsJson(JSON.stringify({
+    models: [
+      { slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', visibility: 'list' },
+      { slug: 'gpt-reserve', display_name: 'GPT-Reserve', visibility: 'hide' },
+      { slug: 'gpt-6.3-astra', display_name: 'Duplicate', visibility: 'list' },
+      { slug: 'deepseek-v4-pro', display_name: 'deepseek-v4-pro', visibility: 'list' },
+    ],
+  }))
+  assert.deepEqual(codexModels, [
+    { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra (gpt-6.3-astra)' },
+    { id: 'deepseek-v4-pro', label: 'deepseek-v4-pro' },
+  ])
+
+  const errJson = JSON.stringify({
+    type: 'error',
+    timestamp: 1797845066300,
+    sessionID: 'ses_d681561c0ffeA71Eebcin366b7',
+    error: {
+      name: 'UnknownError',
+      data: {
+        message: 'Unexpected server error. Check server logs for details.',
+        ref: 'err_2f83de67',
+      },
+    },
+  })
+  assert.equal(
+    extractOpenCodeError(errJson),
+    'UnknownError: Unexpected server error. Check server logs for details. (ref: err_2f83de67)',
+  )
+  assert.equal(extractOpenCodeError('{"type":"text","part":{"text":"ok"}}'), '')
 })
 
 test('parseCliOutput extracts final text from opencode, codex, agy, and claude JSON streams', () => {
@@ -106,6 +183,75 @@ test('standalone server enforces token auth, redirects to clean URL, blocks cros
     const enginesJson = await enginesRes.json()
     assert.equal(enginesJson.ok, true)
     assert.deepEqual(enginesJson.engines.map(e => e.id), ['opencode', 'codex', 'agy', 'claude'])
+
+    const badModelsRes = await fetch(`${base}/api/dsh-git-bugfix/engines/models?engine=invalid`, { headers: { cookie } })
+    assert.equal(badModelsRes.status, 400)
+
+    const claudeModelsRes = await fetch(`${base}/api/dsh-git-bugfix/engines/models?engine=claude`, { headers: { cookie } })
+    assert.equal(claudeModelsRes.status, 200)
+    const claudeModelsJson = await claudeModelsRes.json()
+    assert.equal(claudeModelsJson.ok, true)
+    assert.equal(claudeModelsJson.source, 'alias')
+    assert.ok(Array.isArray(claudeModelsJson.models) && claudeModelsJson.models.length >= 3)
+
+    const saveModelRes = await fetch(`${base}/api/dsh-git-bugfix/settings`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: `standalone:${repo.path}`,
+        cwd: repo.path,
+        subagentProvider: 'opencode',
+        subagentModel: 'deepseek/deepseek-v4-pro',
+      }),
+    })
+    const saveModelJson = await saveModelRes.json()
+    assert.equal(saveModelJson.ok, true)
+    assert.equal(saveModelJson.state.settings.subagentProvider, 'opencode')
+    assert.equal(saveModelJson.state.settings.subagentModel, 'deepseek/deepseek-v4-pro')
+    assert.equal(saveModelJson.state.settings.subagentModels.opencode, 'deepseek/deepseek-v4-pro')
+
+    // Switching provider without explicit subagentModel restores that engine's remembered model (empty if unset).
+    const switchRes = await fetch(`${base}/api/dsh-git-bugfix/settings`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: `standalone:${repo.path}`,
+        cwd: repo.path,
+        subagentProvider: 'claude',
+      }),
+    })
+    const switchJson = await switchRes.json()
+    assert.equal(switchJson.ok, true)
+    assert.equal(switchJson.state.settings.subagentProvider, 'claude')
+    assert.equal(switchJson.state.settings.subagentModel, '')
+
+    const saveClaudeRes = await fetch(`${base}/api/dsh-git-bugfix/settings`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: `standalone:${repo.path}`,
+        cwd: repo.path,
+        subagentProvider: 'claude',
+        subagentModel: 'sonnet',
+      }),
+    })
+    const saveClaudeJson = await saveClaudeRes.json()
+    assert.equal(saveClaudeJson.ok, true)
+    assert.equal(saveClaudeJson.state.settings.subagentModels.claude, 'sonnet')
+
+    const switchBackRes = await fetch(`${base}/api/dsh-git-bugfix/settings`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: `standalone:${repo.path}`,
+        cwd: repo.path,
+        subagentProvider: 'opencode',
+      }),
+    })
+    const switchBackJson = await switchBackRes.json()
+    assert.equal(switchBackJson.ok, true)
+    assert.equal(switchBackJson.state.settings.subagentProvider, 'opencode')
+    assert.equal(switchBackJson.state.settings.subagentModel, 'deepseek/deepseek-v4-pro')
 
     const wsRes = await fetch(`${base}/api/dsh-git-bugfix/workspaces`, { headers: { cookie } })
     const wsJson = await wsRes.json()
