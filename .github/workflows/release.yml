@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   publish:
@@ -46,6 +46,14 @@ jobs:
             echo "Tag version ($TAG_VERSION) does not match package.json ($PKG_VERSION)"
             exit 1
           fi
+
+      - name: Pack and upload release tarball
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TARBALL="$(npm pack --silent | tail -n 1)"
+          gh release upload "$GITHUB_REF_NAME" "$TARBALL" --clobber
 
       - name: Publish to npm
         env:
