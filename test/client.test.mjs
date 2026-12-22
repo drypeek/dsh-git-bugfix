@@ -43,12 +43,14 @@ test('the browser half registers the view, diff tab, dictionaries, and styles', 
   const dictionaries = {}
   const styles = []
   const originalDocument = globalThis.document
+  let viewComponent = null
   globalThis.document = {
     createElement: () => ({ textContent: '', remove() {} }),
     head: { appendChild: style => styles.push(style) },
   }
   try {
-    const ctx = {
+    const allowedProps = new Set(['slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'effect'])
+    const rawCtx = {
       locale: {
         bind: () => (key => key),
         register: (namespace, entries) => {
@@ -65,6 +67,7 @@ test('the browser half registers the view, diff tab, dictionaries, and styles', 
         register: (options, component) => {
           registrations.push(`${options.name}:${options.id ?? options.key}`)
           assert.equal(typeof component, 'function')
+          if (options.name === 'conversation.view') viewComponent = component
           return () => {}
         },
       },
@@ -74,9 +77,23 @@ test('the browser half registers the view, diff tab, dictionaries, and styles', 
           return () => {}
         },
       },
-      get: () => undefined,
+      sidebarRight: { openTab: () => {} },
     }
+    const ctx = new Proxy(rawCtx, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && !allowedProps.has(prop)) {
+          throw new Error(`cannot get property "${prop}" without inject`)
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    })
     plugin.apply(ctx)
+    assert.ok(viewComponent !== null)
+    // Must render without touching undeclared properties on the Cordis ctx proxy.
+    assert.doesNotThrow(() => viewComponent({
+      sessionId: 's1',
+      useSessions: selector => selector({ byId: { s1: { cwd: '/repo' } } }),
+    }))
   } finally {
     globalThis.document = originalDocument
   }

@@ -15,7 +15,7 @@ export type FixStatus =
 
 export type VerificationVerdict = 'pass' | 'fail' | 'none' | 'unknown'
 export type DiagnoseMode = 'ask_first' | 'thorough'
-export type SubagentProvider = 'spawn' | 'codex'
+export type SubagentProvider = 'spawn' | 'opencode' | 'codex' | 'agy' | 'claude'
 export type MergeKind = 'fix-apply' | 'integration-merge'
 export type ApplyMode = 'auto' | 'manual'
 
@@ -93,6 +93,8 @@ export interface RepoSettings {
   verify: boolean
   diagnoseMode: DiagnoseMode
   subagentProvider: SubagentProvider
+  subagentModel?: string
+  subagentModels?: Record<string, string>
   skillPath: string
   baseBranch: string
   commitTemplate: string
@@ -160,6 +162,7 @@ export interface BatchState {
 export interface ActiveRunEntry {
   controller: AbortController
   activation?: SubagentActivation
+  finalizing?: boolean
   nextGuidance: string
   key: string
   startedAt: number

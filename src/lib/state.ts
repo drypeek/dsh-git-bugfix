@@ -7,6 +7,8 @@ export {
   compareDefectOrder,
   effectiveCommitTemplate,
   normalizeDiagnoseMode,
+  normalizeSubagentModel,
+  normalizeSubagentModels,
   normalizeSubagentProvider,
   renderCommitMessage,
   settingsReadiness,

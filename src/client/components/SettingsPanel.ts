@@ -10,10 +10,29 @@ export interface SettingsPanelProps {
   onCancel?: () => void
   onRescan?: () => void
   onRefreshBrief?: () => void
+  briefRefreshConfirm?: boolean
+  onConfirmBriefRefresh?: () => void
+  onCancelBriefRefresh?: () => void
+  onCreateShortcut?: () => void
   incomplete: boolean
+  standalone?: boolean
 }
 
-export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRefreshBrief, incomplete }: SettingsPanelProps) {
+export function SettingsPanel({
+  t,
+  state,
+  busy,
+  onSave,
+  onCancel,
+  onRescan,
+  onRefreshBrief,
+  briefRefreshConfirm = false,
+  onConfirmBriefRefresh,
+  onCancelBriefRefresh,
+  onCreateShortcut,
+  incomplete,
+  standalone = false,
+}: SettingsPanelProps) {
   const settings: NonNullable<ClientState['settings']> = state.settings ?? {
     parallel: 1,
     verify: false,
@@ -40,7 +59,6 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
     autoApply: settings.autoApply !== false,
     verify: settings.verify === true,
     diagnoseMode: settings.diagnoseMode === 'thorough' ? 'thorough' : 'ask_first',
-    subagentProvider: settings.subagentProvider === 'codex' ? 'codex' : 'spawn',
     parallel: String(settings.parallel ?? 1),
     skillPath: settings.skillPath ?? '',
   }))
@@ -52,12 +70,11 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
       autoApply: settings.autoApply !== false,
       verify: settings.verify === true,
       diagnoseMode: settings.diagnoseMode === 'thorough' ? 'thorough' : 'ask_first',
-      subagentProvider: settings.subagentProvider === 'codex' ? 'codex' : 'spawn',
       parallel: String(settings.parallel ?? 1),
       skillPath: settings.skillPath ?? '',
     })
     setLocalError('')
-  }, [state.repo?.root, resolvedBaseBranch, settings.commitTemplate, settings.autoApply, settings.verify, settings.diagnoseMode, settings.subagentProvider, settings.parallel, settings.skillPath])
+  }, [state.repo?.root, resolvedBaseBranch, settings.commitTemplate, settings.autoApply, settings.verify, settings.diagnoseMode, settings.parallel, settings.skillPath])
   const sampleBug = (state.bugs ?? [])[0]
   const preview = useMemo(() => {
     const values: Record<string, string> = {
@@ -87,16 +104,16 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
       return
     }
     setLocalError('')
-    onSave({
+    const payload: Record<string, unknown> = {
       baseBranch: draft.baseBranch,
       commitTemplate: draft.commitTemplate,
       autoApply: draft.autoApply,
       verify: draft.verify,
       diagnoseMode: draft.diagnoseMode,
-      subagentProvider: draft.subagentProvider,
       parallel,
       skillPath: draft.skillPath,
-    })
+    }
+    onSave(payload)
   }
   return h('section', { className: `bf-settings-panel${incomplete ? ' bf-settings-panel--required' : ''}`, 'aria-label': t('settings.title') },
     h('div', { className: 'bf-settings-head' },
@@ -169,19 +186,6 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
         ),
         h('span', { className: 'bf-field-hint' }, t('settings.diagnoseModeHint')),
       ),
-      h('label', { className: 'bf-field' },
-        h('span', { className: 'bf-field-label' }, t('settings.subagentProvider')),
-        h('select', {
-          className: 'bf-select',
-          value: draft.subagentProvider,
-          disabled: busy,
-          onChange: (event: any) => update('subagentProvider', event.target.value),
-        },
-        h('option', { value: 'spawn' }, t('settings.subagentProviderSpawn')),
-        h('option', { value: 'codex' }, t('settings.subagentProviderCodex')),
-        ),
-        h('span', { className: 'bf-field-hint' }, t('settings.subagentProviderHint')),
-      ),
       h('div', { className: 'bf-field bf-field--inline' },
         h('span', { className: 'bf-field-label' }, t('settings.parallel')),
         h('input', {
@@ -219,13 +223,30 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
                   ? new Date(state.repoBrief.generatedAt!).toLocaleString()
                   : '刚刚',
               })
-            : t('settings.briefEmpty')),
+            : t(standalone ? 'settings.briefEmptyStandalone' : 'settings.briefEmpty')),
           onRefreshBrief !== undefined && h('button', {
             type: 'button',
             className: 'bf-btn',
-            disabled: busy || (state.bugs ?? []).length === 0,
+            disabled: busy || briefRefreshConfirm || (state.bugs ?? []).length === 0,
             onClick: onRefreshBrief,
           }, t('settings.briefRefresh')),
+        ),
+        standalone && briefRefreshConfirm && h('div', { className: 'bf-banner bf-banner--warn', role: 'alert' },
+          h('span', { className: 'bf-banner-text' }, t('settings.briefRefreshConfirm')),
+          h('div', { className: 'bf-row bf-row--tight' },
+            h('button', {
+              type: 'button',
+              className: 'bf-btn bf-btn--primary',
+              disabled: busy,
+              onClick: onConfirmBriefRefresh,
+            }, t('settings.briefRefreshConfirmAction')),
+            h('button', {
+              type: 'button',
+              className: 'bf-btn',
+              disabled: busy,
+              onClick: onCancelBriefRefresh,
+            }, t('settings.briefRefreshCancel')),
+          ),
         ),
       ),
     ),
@@ -233,6 +254,12 @@ export function SettingsPanel({ t, state, busy, onSave, onCancel, onRescan, onRe
     h('div', { className: 'bf-settings-actions' },
       h('button', { type: 'button', className: 'bf-btn bf-btn--primary', disabled: busy, onClick: save }, t('settings.save')),
       onCancel !== undefined && h('button', { type: 'button', className: 'bf-btn', disabled: busy, onClick: onCancel }, t('action.hideDetail')),
+      onCreateShortcut !== undefined && h('button', {
+        type: 'button',
+        className: 'bf-btn bf-btn--shortcut',
+        disabled: busy,
+        onClick: onCreateShortcut,
+      }, t('settings.createShortcut')),
     ),
   )
 }

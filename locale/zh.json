@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Bug 自动修复",
-    "description": "批量自动修 Bug 工作台：支持 Excel/CSV/文字与截图导入，每条缺陷在独立 Git worktree 中安全隔离修复；内置 DSH/Codex 双引擎、实时进度、先诊断追问与 AI 解冲突，全程纯本地零推送。",
+    "description": "本地 Git worktree 缺陷修复工作台（支持 DSH 插件与独立 Web 模式）：导入 Excel/CSV、文字或截图，在独立工作区调用 OpenCode / Codex / Antigravity / Claude 修 Bug，审阅 Diff 并本地合并，全程不执行远端推送。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -49,6 +49,7 @@ import {
   parentModel,
   providerCapabilities,
   resolveParentAgent,
+  resolveSubagentModel,
   resolveSubagentProvider,
 } from './subagent.js'
 
@@ -609,7 +610,7 @@ export async function runResolveMergeWithAi(
   const subagents = ctx.host.ctx.get('subagents')
   if (subagents === undefined) throw new FixerError('subagents-unavailable', '当前部署没有提供子代理服务，无法自动解决冲突')
   const model = parentModel(ctx.host.ctx, parent)
-  const provider = resolveSubagentProvider(record)
+  const provider = resolveSubagentProvider(record, ctx.host.ctx)
   const caps = providerCapabilities(ctx.host.ctx, provider)
   const bug = merge.kind === 'fix-apply' ? record.bugs.find((candidate: any) => candidate.key === merge.key) : undefined
   const filesList: string[] = merge.files.slice(0, 50)
@@ -687,6 +688,7 @@ export async function runResolveMergeWithAi(
       parent,
       signal: controller.signal,
       model: caps.agentOptions ? model : undefined,
+      cliModel: resolveSubagentModel(record),
       outputSchema: OUTPUT_SCHEMA,
       capabilities: caps,
     }))

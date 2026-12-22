@@ -55,6 +55,8 @@ export function rememberTabParams(contentId: string, params: Record<string, stri
 export function tabParams(tab: any): Record<string, string> {
   const params = tab?.navigation?.params
   if (params !== null && typeof params === 'object' && Object.keys(params).length > 0) return params
+  const directParams = tab?.params
+  if (directParams !== null && typeof directParams === 'object' && Object.keys(directParams).length > 0) return directParams
   const contentId = typeof tab?.contentId === 'string' ? tab.contentId : ''
   return recallTabParams(contentId) ?? {}
 }

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { ensureLocalExclude, listLocalBranches, listWorktrees, resolveRepo, type RepoInfo } from '../git.js'
+import { FixerError } from '../errors.js'
+import { withFileLock } from '../file-lock.js'
 import { resolvePluginPath } from '../paths.js'
 import { scanRepoSkills } from '../skills.js'
 import type {
@@ -22,6 +24,8 @@ import {
   normalizeBug,
   normalizeDiagnoseMode,
   normalizeOwnedBranches,
+  normalizeSubagentModel,
+  normalizeSubagentModels,
   normalizeSubagentProvider,
   STATE_DIR,
   STATE_VERSION,
@@ -47,6 +51,7 @@ export class RepoStore {
   readonly loading = new Map<string, Promise<RepoRecord>>()
   readonly ctx: CordisContext
   readonly logger?: CordisLogger
+  private readonly revisions = new WeakMap<RepoRecord, number>()
 
   constructor({ ctx, logger }: { ctx: CordisContext; logger?: CordisLogger }) {
     this.ctx = ctx
@@ -112,6 +117,11 @@ export class RepoStore {
       autoApply: stored?.settings?.autoApply !== false,
       diagnoseMode: normalizeDiagnoseMode(stored?.settings?.diagnoseMode),
       subagentProvider: normalizeSubagentProvider(stored?.settings?.subagentProvider),
+      subagentModel: normalizeSubagentModel(stored?.settings?.subagentModel),
+      subagentModels: normalizeSubagentModels(stored?.settings?.subagentModels),
+    }
+    if (settings.subagentProvider !== 'spawn' && settings.subagentModel !== '' && settings.subagentModels[settings.subagentProvider] === undefined) {
+      settings.subagentModels[settings.subagentProvider] = settings.subagentModel
     }
     const bugs = Array.isArray(stored?.bugs)
       ? stored.bugs.filter((bug: any) => bug !== null && typeof bug === 'object' && typeof bug.key === 'string').map(normalizeBug)
@@ -214,58 +224,102 @@ export class RepoStore {
       updatedAt: Date.now(),
     }
     await this.refreshBranches(record)
+    this.revisions.set(record, Number.isFinite(Number(stored?.updatedAt)) ? Number(stored.updatedAt) : 0)
+    return record
+  }
+
+  async operationLockPath(root: string): Promise<string> {
+    // Resolve the managed path before the lock helper creates its parent. This
+    // prevents a swapped .dsh-git-bugfix junction from redirecting the lock.
+    return resolveStateFile(root, 'repo.lock')
+  }
+
+  async diskRevision(root: string): Promise<number> {
+    const target = await resolveStateFile(root)
+    try {
+      const info = await stat(target)
+      if (!info.isFile() || info.size > MAX_STATE_BYTES) throw stateFailure('state-invalid', '插件状态文件无效或过大')
+      const current = JSON.parse(await readFile(target, 'utf8'))
+      if (!current || typeof current !== 'object' || Array.isArray(current)) throw stateFailure('state-corrupt', '插件状态文件格式损坏')
+      return Number.isFinite(Number(current.updatedAt)) ? Number(current.updatedAt) : 0
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      throw error
+    }
+  }
+
+  async reload(record: RepoRecord, rejectStale = false): Promise<RepoRecord> {
+    if (await this.diskRevision(record.root) === (this.revisions.get(record) ?? 0)) return record
+    if (rejectStale || record.runtime.active.size || record.runtime.waiters.size || record.batch.running) {
+      throw new FixerError('state-stale', '仓库状态已被另一个实例更新，请刷新后重试')
+    }
+    const repo = await resolveRepo(record.root)
+    if (!repo) throw stateFailure('not-git-repository', '当前工作目录不是 Git 仓库')
+    const fresh = await this.load(repo)
+    Object.assign(record, fresh, { runtime: record.runtime, saveChain: record.saveChain })
+    this.revisions.set(record, this.revisions.get(fresh) ?? 0)
     return record
   }
 
   async save(record: RepoRecord): Promise<void> {
-    record.updatedAt = Date.now()
     const saving = record.saveChain.then(async () => {
-      const target = await resolveStateFile(record.root)
-      const temporary = await resolveStateFile(record.root, `state.json.${process.pid}.${randomUUID()}.tmp`)
-      const directory = path.dirname(target)
-      const payload = {
-        version: STATE_VERSION,
-        updatedAt: record.updatedAt,
-        settings: record.settings,
-        bugs: record.bugs,
-        ownedBranches: record.ownedBranches && typeof record.ownedBranches === 'object'
-          ? record.ownedBranches
-          : {},
-        merge: record.merge,
-        integration: record.integration,
-        cleanupWarnings: Array.isArray(record.cleanupWarnings) ? record.cleanupWarnings : [],
-        repoBrief: record.repoBrief ?? null,
-        rootSessionId: typeof record.rootSessionId === 'string' ? record.rootSessionId : '',
-      }
-      const serialized = JSON.stringify(payload)
-      if (Buffer.byteLength(serialized, 'utf8') > MAX_STATE_BYTES) {
-        throw stateFailure('state-too-large', '插件状态内容过大，已停止写入；原文件未被覆盖')
-      }
-      try {
-        await mkdir(directory, { recursive: true })
-        // Re-check after mkdir so a swapped state directory cannot follow a symlink/junction.
-        await resolveStateFile(record.root)
-        await resolveStateFile(record.root, path.basename(temporary))
-        await writeFile(temporary, serialized, { encoding: 'utf8', flag: 'wx' })
-        const delays = [50, 100, 200]
-        for (let attempt = 0; ; attempt += 1) {
-          try {
-            await rename(temporary, target)
-            break
-          } catch (renameError) {
-            const code = (renameError as NodeJS.ErrnoException)?.code
-            if (attempt < delays.length && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
-              await new Promise(resolve => setTimeout(resolve, delays[attempt]))
-              continue
-            }
-            throw renameError
-          }
+      const lockPath = await this.operationLockPath(record.root)
+      await withFileLock(lockPath, async () => {
+        const target = await resolveStateFile(record.root)
+        const expectedRevision = this.revisions.get(record) ?? 0
+        const currentRevision = await this.diskRevision(record.root)
+        if (currentRevision !== expectedRevision) {
+          throw new FixerError('state-stale', '仓库状态已被另一个 DSH/Web 实例更新，请刷新后重试')
         }
-      } catch (error) {
-        await rm(temporary, { force: true }).catch(() => {})
-        this.logger?.warn?.(`[dsh-git-bugfix] 状态保存失败：${String(error)}`)
-        throw error
-      }
+        const revision = Math.max(Date.now(), expectedRevision + 1, currentRevision + 1)
+        record.updatedAt = revision
+        const temporary = await resolveStateFile(record.root, `state.json.${process.pid}.${randomUUID()}.tmp`)
+        const directory = path.dirname(target)
+        const payload = {
+          version: STATE_VERSION,
+          updatedAt: record.updatedAt,
+          settings: record.settings,
+          bugs: record.bugs,
+          ownedBranches: record.ownedBranches && typeof record.ownedBranches === 'object'
+            ? record.ownedBranches
+            : {},
+          merge: record.merge,
+          integration: record.integration,
+          cleanupWarnings: Array.isArray(record.cleanupWarnings) ? record.cleanupWarnings : [],
+          repoBrief: record.repoBrief ?? null,
+          rootSessionId: typeof record.rootSessionId === 'string' ? record.rootSessionId : '',
+        }
+        const serialized = JSON.stringify(payload)
+        if (Buffer.byteLength(serialized, 'utf8') > MAX_STATE_BYTES) {
+          throw stateFailure('state-too-large', '插件状态内容过大，已停止写入；原文件未被覆盖')
+        }
+        try {
+          await mkdir(directory, { recursive: true })
+          // Re-check after mkdir so a swapped state directory cannot follow a symlink/junction.
+          await resolveStateFile(record.root)
+          await resolveStateFile(record.root, path.basename(temporary))
+          await writeFile(temporary, serialized, { encoding: 'utf8', flag: 'wx' })
+          const delays = [50, 100, 200]
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              await rename(temporary, target)
+              break
+            } catch (renameError) {
+              const code = (renameError as NodeJS.ErrnoException)?.code
+              if (attempt < delays.length && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+                await new Promise(resolve => setTimeout(resolve, delays[attempt]))
+                continue
+              }
+              throw renameError
+            }
+          }
+          this.revisions.set(record, revision)
+        } catch (error) {
+          await rm(temporary, { force: true }).catch(() => {})
+          this.logger?.warn?.(`[dsh-git-bugfix] 状态保存失败：${String(error)}`)
+          throw error
+        }
+      })
     })
     record.saveChain = saving.catch(() => {})
     return saving

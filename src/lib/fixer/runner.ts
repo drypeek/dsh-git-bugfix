@@ -1,3 +1,4 @@
+import { retainBackground } from './operations.js'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -39,6 +40,7 @@ import {
   parentModel,
   providerCapabilities,
   resolveParentAgent,
+  resolveSubagentModel,
   resolveSubagentProvider,
 } from './subagent.js'
 
@@ -136,7 +138,7 @@ export async function startSingleFix(
     if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
     if (bug.fix.status === 'discarded') await resetAttempt(record, bug)
     if (reservation.controller.signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
-    void runSingle(ctx, record, bug, sessionId, { fresh: true }, reservation).catch(error => {
+    void retainBackground(record, runSingle(ctx, record, bug, sessionId, { fresh: true }, reservation)).catch(error => {
       ctx.host.logger?.warn?.(`[dsh-git-bugfix] 修复任务启动失败：${String(error)}`)
     })
   } catch (error) {
@@ -270,7 +272,7 @@ export async function continueDefectFix(
       bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
       bug.fix.pausedAt = 0
       await ctx.host.store.save(record)
-      void runSingle(ctx, record, bug, sessionId, { fresh: false, guidance: effectiveGuidance, previousDiff }, reservation).catch(error => {
+      void retainBackground(record, runSingle(ctx, record, bug, sessionId, { fresh: false, guidance: effectiveGuidance, previousDiff }, reservation)).catch(error => {
         ctx.host.logger?.warn?.(`[dsh-git-bugfix] 原分支继续修复启动失败：${String(error)}`)
       })
       handedOff = true
@@ -290,7 +292,7 @@ export async function continueDefectFix(
       bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
       bug.fix.pausedAt = 0
       await ctx.host.store.save(record)
-      void runSingle(ctx, record, bug, sessionId, { fresh: false, guidance: effectiveGuidance, previousDiff }, reservation).catch(error => {
+      void retainBackground(record, runSingle(ctx, record, bug, sessionId, { fresh: false, guidance: effectiveGuidance, previousDiff }, reservation)).catch(error => {
         ctx.host.logger?.warn?.(`[dsh-git-bugfix] 继续修复启动失败：${String(error)}`)
       })
       handedOff = true
@@ -303,7 +305,7 @@ export async function continueDefectFix(
     bug.fix.guidance = [...(bug.fix.guidance ?? []), { at: Date.now(), text: effectiveGuidance }].slice(-20)
     bug.fix.pausedAt = 0
     await ctx.host.store.save(record)
-    void runSingle(ctx, record, bug, sessionId, { fresh: true, guidance: effectiveGuidance, resumeContext: previousContext }, reservation).catch(error => {
+    void retainBackground(record, runSingle(ctx, record, bug, sessionId, { fresh: true, guidance: effectiveGuidance, resumeContext: previousContext }, reservation)).catch(error => {
       ctx.host.logger?.warn?.(`[dsh-git-bugfix] 重新按意见修复启动失败：${String(error)}`)
     })
     handedOff = true
@@ -356,7 +358,7 @@ export async function retryDefectFix(ctx: RunnerContext, record: any, sessionId:
       guidance: [],
     }
     await ctx.host.store.save(record)
-    void runSingle(ctx, record, bug, sessionId, { fresh: true }, reservation).catch(error => {
+    void retainBackground(record, runSingle(ctx, record, bug, sessionId, { fresh: true }, reservation)).catch(error => {
       ctx.host.logger?.warn?.(`[dsh-git-bugfix] 重试启动失败：${String(error)}`)
     })
   } catch (error) {
@@ -510,7 +512,7 @@ export async function runFix(
   const parent = await resolveParentAgent(ctx.host.ctx, sessionId, record)
   const subagents = ctx.host.ctx.get('subagents')
   if (subagents === undefined) throw new FixerError('subagents-unavailable', '当前部署没有提供子代理服务，无法启动修复')
-  const provider = resolveSubagentProvider(record)
+  const provider = resolveSubagentProvider(record, ctx.host.ctx)
   const caps = providerCapabilities(ctx.host.ctx, provider)
   const model = caps.agentOptions ? parentModel(ctx.host.ctx, parent) : undefined
   const slug = slugFor(bug)
@@ -585,6 +587,7 @@ export async function runFix(
     parent,
     signal,
     model,
+    cliModel: resolveSubagentModel(record),
     outputSchema: OUTPUT_SCHEMA,
     capabilities: caps,
   }))
@@ -648,6 +651,10 @@ export async function runFix(
       const message = renderCommitMessage(template, bug, facts.summary)
       if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
       await assertFixTarget(record, bug)
+      signal.throwIfAborted()
+      // Once a Git commit starts, shutdown must wait for its result to be
+      // persisted instead of removing the worktree underneath it.
+      entry.finalizing = true
       const committed = await commitAll(bug.fix.worktree, message === '' ? `fix(${bug.id !== '' ? `bug-${bug.id}` : slug})` : message, signal)
       if (!committed.ok) {
         if (signal.aborted) throw new FixerError('fix-aborted', '修复已被停止')
@@ -708,7 +715,7 @@ export async function startBatchFixes(
     finishedAt: 0,
   }
   await ctx.host.store.save(record)
-  record.runtime.batchPromise = runBatchQueue(ctx, record, keys, sessionId).catch(error => {
+  record.runtime.batchPromise = retainBackground(record, runBatchQueue(ctx, record, keys, sessionId)).catch(error => {
     ctx.host.logger?.warn?.(`[dsh-git-bugfix] 批量修复异常：${String(error)}`)
   })
   return snapshot(record)

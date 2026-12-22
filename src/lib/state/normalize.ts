@@ -17,6 +17,8 @@ export const DEFAULT_SETTINGS = {
   autoApply: true,
   diagnoseMode: 'ask_first' as const,
   subagentProvider: 'spawn' as const,
+  subagentModel: '',
+  subagentModels: {} as Record<string, string>,
 }
 
 export const FIX_STATUSES = new Set([
@@ -28,8 +30,28 @@ export function normalizeDiagnoseMode(value: unknown): 'ask_first' | 'thorough' 
   return value === 'thorough' ? 'thorough' : 'ask_first'
 }
 
-export function normalizeSubagentProvider(value: unknown): 'spawn' | 'codex' {
-  return value === 'codex' ? 'codex' : 'spawn'
+export function normalizeSubagentProvider(value: unknown): 'spawn' | 'opencode' | 'codex' | 'agy' | 'claude' {
+  if (value === 'opencode' || value === 'codex' || value === 'agy' || value === 'claude') return value
+  return 'spawn'
+}
+
+export function normalizeSubagentModel(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\r\n]+/g, '').trim().slice(0, 200)
+}
+
+const CLI_MODEL_KEYS = ['opencode', 'codex', 'agy', 'claude'] as const
+
+export function normalizeSubagentModels(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return result
+  const source = value as Record<string, unknown>
+  for (const key of CLI_MODEL_KEYS) {
+    if (typeof source[key] === 'string') {
+      result[key] = normalizeSubagentModel(source[key])
+    }
+  }
+  return result
 }
 
 export function clampParallel(value: unknown): number {
@@ -269,6 +291,8 @@ export function snapshot(record: RepoRecord): RepoSnapshot {
       autoApply: record.settings.autoApply,
       diagnoseMode: normalizeDiagnoseMode(record.settings.diagnoseMode),
       subagentProvider: normalizeSubagentProvider(record.settings.subagentProvider),
+      subagentModel: normalizeSubagentModel(record.settings.subagentModel),
+      subagentModels: normalizeSubagentModels(record.settings.subagentModels),
     },
     settingsComplete: readiness.complete,
     settingsMissing: readiness.missing,
