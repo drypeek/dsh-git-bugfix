@@ -40,7 +40,32 @@ Most projects do not live entirely inside GitHub Issues and cloud PRs:
 
 ## Two Ways to Run
 
-### Option 1: Standalone Local Web Workbench (no DSH required)
+### Option 1: DeepSeek Harness (DSH) Plugin
+
+Requires DSH `>= 0.2.2-rc.5` (`< 0.4.0-0`), Node.js `>= 20`, and Git `>= 2.36`.
+
+- **Plugin Marketplace (recommended)**: open **Plugin Marketplace** in the DSH sidebar, search for `dsh-git-bugfix`, and install it.
+- **CLI install**:
+
+```bash
+dsh plugin --profile desktop add dsh-git-bugfix@0.6.0
+```
+
+Open any Git repo session in DSH (send one message first in a new session) and click **Auto Bug Fix** in the conversation tab bar. You can also click **Create Standalone Desktop Shortcut** inside **Settings** to open the same repo data in the standalone Web window (just avoid running active fixes in both UIs on the same repo at the exact same time).
+
+From local source:
+
+```bash
+git clone https://github.com/drypeek/dsh-git-bugfix.git
+cd dsh-git-bugfix
+npm ci
+npm run build
+dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
+```
+
+The source repo does not track `dist/`; `npm run build` generates `dist/index.js`, `dist/client.js`, `dist/cli.js`, and `dist/web.js`.
+
+### Option 2: Standalone Local Web Workbench (no DSH required)
 
 Requires Node.js `>= 20`, Git `>= 2.36`, and at least one of `opencode`, `codex`, `agy`, or `claude` in `PATH`.
 
@@ -87,28 +112,6 @@ Normal fixes run in dedicated worktrees. Web skips automatic project briefs by d
   - `--allowed-roots` restricts browsing and adding repositories to whitelisted root directories (defaults to `--cwd` when omitted).
   - Disables local-only actions (`shutdown`, desktop shortcut, open local folder) and replaces **Quit Server** with **Sign Out**.
   - Behind Nginx, disable buffering for `/api/dsh-git-bugfix/events` (`proxy_buffering off;`).
-
-### Option 2: DeepSeek Harness (DSH) Plugin
-
-Requires DSH `>= 0.2.2-rc.5` (`< 0.4.0-0`), Node.js `>= 20`, and Git `>= 2.36`.
-
-```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.6.0
-```
-
-Open any Git repo session in DSH (send one message first in a new session) and click **Auto Bug Fix** in the conversation tab bar. You can also click **Create Standalone Desktop Shortcut** inside **Settings** to open the same repo data in the standalone Web window (just avoid running active fixes in both UIs on the same repo at the exact same time).
-
-From local source:
-
-```bash
-git clone https://github.com/drypeek/dsh-git-bugfix.git
-cd dsh-git-bugfix
-npm ci
-npm run build
-dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
-```
-
-The source repo does not track `dist/`; `npm run build` generates `dist/index.js`, `dist/client.js`, `dist/cli.js`, and `dist/web.js`.
 
 ---
 

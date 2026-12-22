@@ -40,7 +40,32 @@
 
 ## 两种使用方式
 
-### 方式一：独立本地 Web 工作台（不需要 DSH）
+### 方式一：作为 DeepSeek Harness（DSH）插件
+
+环境要求：DSH `>= 0.2.2-rc.5`（`< 0.4.0-0`）、Node.js `>= 20`、Git `>= 2.36`。
+
+- **插件市场安装（推荐）**：在 DSH 左侧栏打开 **「插件市场」**，搜索 `dsh-git-bugfix` 点击安装即可。
+- **命令行安装**：
+
+```bash
+dsh plugin --profile desktop add dsh-git-bugfix@0.6.0
+```
+
+在 DSH 里打开任意 Git 仓库会话（新会话先发一条消息），点击顶部页签栏右侧的 **「Bug 自动修复」** 即可。如果想偶尔切换到独立 Web 窗口，在插件「设置」里点 **「创建独立工作台桌面快捷方式」** 就行（两边共用同一个 `<仓库>/.dsh-git-bugfix/state.json`，不过同一时间不要在两边同时点同一个仓库的修复）。
+
+从本地源码安装/开发：
+
+```bash
+git clone https://github.com/drypeek/dsh-git-bugfix.git
+cd dsh-git-bugfix
+npm ci
+npm run build
+dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
+```
+
+源码仓库不提交 `dist/`，`npm run build` 会生成 `dist/index.js`、`dist/client.js`、`dist/cli.js` 和 `dist/web.js`。
+
+### 方式二：独立本地 Web 工作台（不需要 DSH）
 
 需要 Node.js `>= 20`、Git `>= 2.36`，以及本机至少安装了一个 `opencode` / `codex` / `agy` / `claude` CLI。
 
@@ -91,28 +116,6 @@ git-bugfix
   - `--allowed-roots` 限制只能浏览和添加白名单目录内的 Git 仓库（未指定时默认锁定在 `--cwd`）；
   - 自动禁用「退出服务」、桌面快捷方式和打开本机目录等本机专属操作，左下角替换为「退出登录」；
   - 若前置 Nginx 反向代理，请对 `/api/dsh-git-bugfix/events` 设置 `proxy_buffering off;`。
-
-### 方式二：作为 DeepSeek Harness（DSH）插件
-
-环境要求：DSH `>= 0.2.2-rc.5`（`< 0.4.0-0`）、Node.js `>= 20`、Git `>= 2.36`。
-
-```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.6.0
-```
-
-在 DSH 里打开任意 Git 仓库会话（新会话先发一条消息），点击顶部页签栏右侧的 **「Bug 自动修复」** 即可。如果想偶尔切换到独立 Web 窗口，在插件「设置」里点 **「创建独立工作台桌面快捷方式」** 就行（两边共用同一个 `<仓库>/.dsh-git-bugfix/state.json`，不过同一时间不要在两边同时点同一个仓库的修复）。
-
-从本地源码安装/开发：
-
-```bash
-git clone https://github.com/drypeek/dsh-git-bugfix.git
-cd dsh-git-bugfix
-npm ci
-npm run build
-dsh plugin --profile desktop add "link:/path/to/dsh-git-bugfix"
-```
-
-源码仓库不提交 `dist/`，`npm run build` 会生成 `dist/index.js`、`dist/client.js`、`dist/cli.js` 和 `dist/web.js`。
 
 ---
 
