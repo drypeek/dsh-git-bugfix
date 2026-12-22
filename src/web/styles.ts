@@ -114,6 +114,8 @@ html, body, #root {
   flex-direction: column;
   gap: 8px;
   padding: 10px;
+  min-width: 0;
+  overflow: hidden;
   background: #ffffff;
   border: 1px solid #e5e7eb;
   border-radius: 10px;
@@ -155,8 +157,14 @@ html, body, #root {
 }
 .sw-select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 30px;
-  padding: 0 8px;
+  line-height: 28px;
+  padding: 0 24px 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border: 1px solid #d1d5db;
   border-radius: 6px;
   background: #ffffff;
@@ -177,6 +185,8 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
 }
 .sw-model-custom {
   display: flex;
@@ -198,6 +208,7 @@ html, body, #root {
   font-size: 11px;
   color: #6b7280;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .sw-repo-list {
   flex: 1;

@@ -56,6 +56,12 @@ export function chooseInitialWorkspaceRoot(
   return workspaces[0]?.root ?? ''
 }
 
+function formatCliVersion(version: string): string {
+  const trimmed = version.trim()
+  if (trimmed === '') return ''
+  return trimmed.match(/\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?/)?.[0] ?? trimmed
+}
+
 export function App() {
   const [lang, setLang] = useState<'zh' | 'en'>(() => (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en'))
   const langRef = useRef<'zh' | 'en'>(lang)
@@ -64,6 +70,7 @@ export function App() {
   const [activeRoot, setActiveRoot] = useState('')
   const [engines, setEngines] = useState<EngineInfo[]>([])
   const [allowAutoApprove, setAllowAutoApprove] = useState(false)
+  const [serverMode, setServerMode] = useState(false)
   const [selectedEngine, setSelectedEngine] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [modelMemory, setModelMemory] = useState<Record<string, string>>({})
@@ -136,6 +143,7 @@ export function App() {
         const invalidStartup = typeof data.invalidStartup === 'string' ? data.invalidStartup.trim() : ''
         setWorkspaces(nextWorkspaces)
         setAllowAutoApprove(data.allowAutoApprove === true)
+        setServerMode(data.serverMode === true)
         setStartupError(invalidStartup)
         setActiveRoot(prev => chooseInitialWorkspaceRoot(prev, nextWorkspaces, initialRoot, invalidStartup))
       } else {
@@ -519,7 +527,7 @@ export function App() {
     )
   }
 
-  return h('div', { className: 'sw-shell', 'data-ns': NS },
+  return h('div', { className: `sw-shell${serverMode ? ' sw-shell--server' : ''}`, 'data-ns': NS },
     h('aside', { className: 'sw-sidebar' },
       h('div', { className: 'sw-brand' },
         h('span', { className: 'sw-brand-title' }, lang === 'zh' ? 'AI 缺陷自动修复台' : 'AI Bug Fix Workbench'),
@@ -540,28 +548,37 @@ export function App() {
             onClick: refreshEnginesAndModels,
           }, '↻'),
         ),
-        h('select', {
-          className: 'sw-select',
-          'aria-label': lang === 'zh' ? 'AI CLI 引擎' : 'AI CLI engine',
-          value: selectedEngine,
-          disabled: engineBusy || engines.length === 0,
-          onChange: (event: any) => void selectEngine(event.target.value),
-        },
-          engines.length === 0 && h('option', { value: '' }, lang === 'zh' ? '正在检测 CLI…' : 'Detecting CLIs...'),
-          engines.map(engine => {
-            const name = engine.id === 'opencode'
-              ? 'OpenCode'
-              : (engine.id === 'codex' ? 'Codex' : (engine.id === 'agy' ? 'Antigravity' : 'Claude Code'))
-            const suffix = engine.available
-              ? (engine.version ? ` (${engine.version})` : '')
-              : ` (${lang === 'zh' ? '未检测到' : 'not found'})`
-            return h('option', {
-              key: engine.id,
-              value: engine.id,
-              disabled: !engine.available,
-            }, `${engine.available ? '●' : '○'} ${name}${suffix}`)
-          }),
-        ),
+        (() => {
+          const activeEngineInfo = engines.find(item => item.id === selectedEngine)
+          const engineName = (id: string) => (
+            id === 'opencode' ? 'OpenCode' : (id === 'codex' ? 'Codex' : (id === 'agy' ? 'Antigravity' : 'Claude Code'))
+          )
+          const activeTitle = activeEngineInfo
+            ? `${activeEngineInfo.label}${activeEngineInfo.version ? ` (${activeEngineInfo.version})` : ''}${activeEngineInfo.available ? '' : (lang === 'zh' ? ' - 未检测到' : ' - not found')}`
+            : ''
+          return h('select', {
+            className: 'sw-select',
+            'aria-label': lang === 'zh' ? 'AI CLI 引擎' : 'AI CLI engine',
+            title: activeTitle,
+            value: selectedEngine,
+            disabled: engineBusy || engines.length === 0,
+            onChange: (event: any) => void selectEngine(event.target.value),
+          },
+            engines.length === 0 && h('option', { value: '' }, lang === 'zh' ? '正在检测 CLI…' : 'Detecting CLIs...'),
+            engines.map(engine => {
+              const name = engineName(engine.id)
+              const cleanVer = formatCliVersion(engine.version)
+              const suffix = engine.available
+                ? (cleanVer ? ` (${cleanVer})` : '')
+                : ` (${lang === 'zh' ? '未检测到' : 'not found'})`
+              return h('option', {
+                key: engine.id,
+                value: engine.id,
+                disabled: !engine.available,
+              }, `${engine.available ? '●' : '○'} ${name}${suffix}`)
+            }),
+          )
+        })(),
         selectedEngine !== '' && (modelsLoading
           ? h('select', { className: 'sw-select', disabled: true, value: '' },
               h('option', { value: '' }, lang === 'zh' ? '正在读取模型列表…' : 'Loading models...'),
@@ -574,10 +591,15 @@ export function App() {
               const defaultLabel = defaultModel !== ''
                 ? (lang === 'zh' ? `CLI 默认 (${defaultModel})` : `CLI default (${defaultModel})`)
                 : (lang === 'zh' ? 'CLI 默认' : 'CLI default')
+              const selectedOption = list.find(item => item.id === selectedModel)
+              const modelTitle = showCustomInput
+                ? (customModelInput || defaultLabel)
+                : (selectedModel === '' ? defaultLabel : (selectedOption?.label ?? selectedModel))
               return h('div', { className: 'sw-engine-model-box' },
                 list.length > 0 && h('select', {
                   className: 'sw-select',
                   'aria-label': lang === 'zh' ? '模型' : 'Model',
+                  title: modelTitle,
                   disabled: engineBusy,
                   value: showCustomInput ? '__custom__' : selectedModel,
                   onChange: (event: any) => {
@@ -679,27 +701,36 @@ export function App() {
       ),
       startupError !== '' && h('div', { className: 'sw-err sw-startup-error' }, startupError),
       h('div', { className: 'sw-sidebar-foot' },
-        quitConfirm
-          ? h('div', { className: 'sw-quit-confirm' },
-              h('div', { className: 'sw-err' },
-                quitError || (lang === 'zh' ? '当前有缺陷正在修复中，确认退出吗？' : 'Fixes are running. Force quit?'),
-              ),
-              h('div', { style: { display: 'flex', gap: '6px' } },
-                h('button', { type: 'button', className: 'sw-quit-btn sw-quit-btn--danger', onClick: () => void quitServer(true) },
-                  lang === 'zh' ? '强制退出' : 'Force quit',
-                ),
-                h('button', { type: 'button', className: 'sw-secondary-btn', onClick: () => { setQuitConfirm(false); setQuitError('') } },
-                  lang === 'zh' ? '取消' : 'Cancel',
-                ),
-              ),
-            )
-          : h('button', {
+        serverMode
+          ? h('button', {
               type: 'button',
               className: 'sw-quit-btn',
-              title: lang === 'zh' ? '关闭全部页面 15 秒后也会自动退出' : 'Also stops automatically 15s after all pages close',
-              onClick: () => void quitServer(false),
-            }, lang === 'zh' ? '退出服务' : 'Quit Server'),
-        !quitConfirm && quitError !== '' && h('div', { className: 'sw-err' }, quitError),
+              onClick: async () => {
+                await fetch('/api/dsh-git-bugfix/auth/logout', { method: 'POST' }).catch(() => {})
+                window.location.reload()
+              },
+            }, lang === 'zh' ? '退出登录' : 'Sign Out')
+          : (quitConfirm
+              ? h('div', { className: 'sw-quit-confirm' },
+                  h('div', { className: 'sw-err' },
+                    quitError || (lang === 'zh' ? '当前有缺陷正在修复中，确认退出吗？' : 'Fixes are running. Force quit?'),
+                  ),
+                  h('div', { style: { display: 'flex', gap: '6px' } },
+                    h('button', { type: 'button', className: 'sw-quit-btn sw-quit-btn--danger', onClick: () => void quitServer(true) },
+                      lang === 'zh' ? '强制退出' : 'Force quit',
+                    ),
+                    h('button', { type: 'button', className: 'sw-secondary-btn', onClick: () => { setQuitConfirm(false); setQuitError('') } },
+                      lang === 'zh' ? '取消' : 'Cancel',
+                    ),
+                  ),
+                )
+              : h('button', {
+                  type: 'button',
+                  className: 'sw-quit-btn',
+                  title: lang === 'zh' ? '关闭全部页面 15 秒后也会自动退出' : 'Also stops automatically 15s after all pages close',
+                  onClick: () => void quitServer(false),
+                }, lang === 'zh' ? '退出服务' : 'Quit Server')),
+        !serverMode && !quitConfirm && quitError !== '' && h('div', { className: 'sw-err' }, quitError),
       ),
     ),
     h('main', { className: 'sw-main' },

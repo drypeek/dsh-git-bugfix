@@ -90,10 +90,15 @@ export function buildCliInvocation(engine: CliEngineId, {
     }
   }
   if (engine === 'codex') {
+    const modeArgs = allowAutoApprove
+      ? (process.platform === 'win32'
+          ? ['--sandbox', 'danger-full-access', '-c', 'approval_policy="never"']
+          : ['--approve-for-me'])
+      : ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"']
     return {
       command: 'codex',
       args: [
-        ...(allowAutoApprove ? ['--approve-for-me'] : ['--sandbox', 'workspace-write', '--ask-for-approval', 'never']),
+        ...modeArgs,
         'exec',
         '--json',
         ...(m ? ['-m', m] : []),
@@ -115,7 +120,7 @@ export function buildCliInvocation(engine: CliEngineId, {
       '--output-format',
       'stream-json',
       '--mode',
-      allowAutoApprove ? 'auto' : 'default',
+      allowAutoApprove ? 'auto' : 'accept-edits',
       ...(m ? ['--model', m] : []),
     ],
     stdinText: agyInput,
@@ -264,8 +269,9 @@ export function extractClaudeError(stdout: string): string {
     sawResult = true
     const isError = event?.is_error === true || (typeof event?.subtype === 'string' && event.subtype !== '' && event.subtype !== 'success')
     if (isError) {
+      const resultText = typeof event.result === 'string' ? event.result.trim() : ''
       const errors = Array.isArray(event.errors) ? event.errors.filter((item: unknown): item is string => typeof item === 'string' && item.trim() !== '').join('; ') : ''
-      return (eventErrorText(event) || errors || `claude CLI ended with ${String(event.subtype ?? 'error')}`).slice(0, 1000)
+      return (eventErrorText(event) || errors || resultText || `claude CLI ended with ${String(event.subtype ?? 'error')}`).slice(0, 1000)
     }
   }
   if (sawRunEvent && !sawResult) return 'claude CLI 输出缺少终态 result 事件'
@@ -521,9 +527,14 @@ export async function runCliAgent(engine: CliEngineId, options: CliRunOptions): 
   const agyErr = engine === 'agy' ? extractAgyError(proc.stdout) : ''
   const codexErr = engine === 'codex' ? extractCodexError(proc.stdout) : ''
   const claudeErr = engine === 'claude' ? extractClaudeError(proc.stdout) : ''
+  const codexSandboxHint = engine === 'codex'
+    && !options.allowAutoApprove
+    && /orchestrator_helper_exit_nonzero/i.test(`${proc.stdout}\n${proc.stderr}`)
+    ? '（Codex 在 Windows workspace-write 沙箱下初始化失败，请使用 git-bugfix --allow-auto-approve 启动或在左侧切换其他 CLI）'
+    : ''
   if (proc.code !== 0) {
     const streamErr = openCodeErr || agyErr || codexErr || claudeErr
-    const errText = streamErr || proc.stderr.trim() || text || `${engine} CLI exited with code ${proc.code}`
+    const errText = `${streamErr || proc.stderr.trim() || text || `${engine} CLI exited with code ${proc.code}`}${codexSandboxHint}`
     return { text: streamErr ? '' : text, stopReason: 'error', error: errText.slice(0, 1000) }
   }
   // A fatal provider event invalidates all earlier text, even if the CLI
@@ -531,7 +542,7 @@ export async function runCliAgent(engine: CliEngineId, options: CliRunOptions): 
   // after a terminal provider error.
   const streamErr = openCodeErr || agyErr || codexErr || claudeErr
   if (streamErr !== '') {
-    return { text: '', stopReason: 'error', error: streamErr.slice(0, 1000) }
+    return { text: '', stopReason: 'error', error: `${streamErr}${codexSandboxHint}`.slice(0, 1000) }
   }
   const events = parseJsonLines(proc.stdout)
   const terminal = events.at(-1)

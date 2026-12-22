@@ -55,6 +55,14 @@ test('fails closed on a provider error after an earlier successful text event', 
     JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['tool failed'] }),
   ].join('\n')
   assert.equal(extractClaudeError(claudeError), 'tool failed')
+
+  const claudeAuthError = JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    result: 'Not logged in · Please run /login',
+  })
+  assert.equal(extractClaudeError(claudeAuthError), 'Not logged in · Please run /login')
 })
 
 test('rejects a stream that has no terminal event', () => {

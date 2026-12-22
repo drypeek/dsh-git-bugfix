@@ -71,6 +71,23 @@ Web starts with restricted CLI arguments. Your CLI configuration still determine
 
 Normal fixes run in dedicated worktrees. Web skips automatic project briefs by default. A manual brief runs in the original repository, and AI conflict resolution runs in the merge directory. Wait for active operations to finish before restarting. Refresh after a concurrent edit conflict. Keep the login URL private.
 
+#### Server Deployment Mode (Optional)
+
+- **Personal remote dev machine (SSH tunnel, zero extra config)**:
+  Run `git-bugfix --foreground --no-open --port 3890` on the remote host, forward the port with `ssh -L 3890:127.0.0.1:3890 user@your-server`, and open the printed URL locally.
+- **Persistent team server (`--server` mode)**:
+  ```bash
+  BUGFIX_AUTH_TOKEN="replace-with-16plus-char-secret" git-bugfix --server \
+    --host 0.0.0.0 --port 3890 \
+    --allowed-roots /srv/repos \
+    --public-origin https://bugfix.company.com
+  ```
+  - Unauthenticated requests to `/` serve a token login page; successful login sets an `HttpOnly; SameSite=Strict` cookie (`Secure` automatically over HTTPS / `X-Forwarded-Proto: https`).
+  - Binding a non-loopback host requires a token of at least 16 characters.
+  - `--allowed-roots` restricts browsing and adding repositories to whitelisted root directories (defaults to `--cwd` when omitted).
+  - Disables local-only actions (`shutdown`, desktop shortcut, open local folder) and replaces **Quit Server** with **Sign Out**.
+  - Behind Nginx, disable buffering for `/api/dsh-git-bugfix/events` (`proxy_buffering off;`).
+
 ### Option 2: DeepSeek Harness (DSH) Plugin
 
 Requires DSH `>= 0.2.2-rc.5` (`< 0.4.0-0`), Node.js `>= 20`, and Git `>= 2.36`.

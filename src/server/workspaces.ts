@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -80,6 +80,46 @@ function workspaceKey(inputPath: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+function realOrResolved(targetPath: string): string {
+  const resolved = path.resolve(targetPath)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+export function normalizeAllowedRoots(roots?: string[]): string[] {
+  if (!Array.isArray(roots) || roots.length === 0) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of roots) {
+    if (typeof raw !== 'string') continue
+    const trimmed = raw.trim()
+    if (trimmed === '') continue
+    const normalized = realOrResolved(trimmed)
+    const key = workspaceKey(normalized)
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(normalized)
+  }
+  return result
+}
+
+export function isPathWithinRoots(targetPath: string, roots: string[]): boolean {
+  if (roots.length === 0) return true
+  const resolved = realOrResolved(targetPath)
+  const normTarget = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  for (const root of roots) {
+    const normRoot = process.platform === 'win32' ? root.toLowerCase() : root
+    const rel = path.relative(normRoot, normTarget)
+    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+      return true
+    }
+  }
+  return false
+}
+
 async function hydrateEntries(entries: WorkspaceEntry[]): Promise<WorkspaceEntry[]> {
   return Promise.all(entries.map(async entry => {
     if (!existsSync(entry.root)) {
@@ -95,7 +135,8 @@ async function hydrateEntries(entries: WorkspaceEntry[]): Promise<WorkspaceEntry
   }))
 }
 
-export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
+export function createWorkspaceStore(registryPath = defaultRegistryPath(), options: { allowedRoots?: string[] } = {}) {
+  const allowedRoots = normalizeAllowedRoots(options.allowedRoots)
   let writeChain: Promise<unknown> = Promise.resolve()
   const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = writeChain.then(fn, fn)
@@ -105,12 +146,20 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
 
   const list = async (): Promise<WorkspaceEntry[]> => {
     const entries = await readEntries(registryPath)
-    return hydrateEntries(entries)
+    const hydrated = await hydrateEntries(entries)
+    if (allowedRoots.length === 0) return hydrated
+    return hydrated.filter(entry => isPathWithinRoots(entry.root, allowedRoots))
   }
 
   const browse = async (inputPath = ''): Promise<{ current: string; parent: string; canGoUp: boolean; entries: DirectoryEntry[] }> => {
     let trimmed = inputPath.trim()
     if (trimmed === '') {
+      if (allowedRoots.length > 0) {
+        const roots = allowedRoots
+          .filter(root => existsSync(root))
+          .map(root => ({ name: path.basename(root) || root, path: root, isGit: existsSync(path.join(root, '.git')) }))
+        return { current: '', parent: '', canGoUp: false, entries: roots }
+      }
       if (process.platform === 'win32') {
         const drives: DirectoryEntry[] = []
         for (let code = 65; code <= 90; code += 1) {
@@ -127,6 +176,9 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
       trimmed = `${trimmed}\\`
     }
     const target = path.resolve(trimmed)
+    if (!isPathWithinRoots(target, allowedRoots)) {
+      throw new FixerError('forbidden-path', '不允许访问白名单目录之外的路径')
+    }
     if (!existsSync(target)) throw new FixerError('not-found', `目录不存在：${target}`)
     let dirents
     try {
@@ -139,6 +191,7 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
       if (!dirent.isDirectory()) continue
       if (dirent.name.startsWith('.') && dirent.name !== '.dsh-git-bugfix') continue
       const full = path.join(target, dirent.name)
+      if (!isPathWithinRoots(full, allowedRoots)) continue
       entries.push({
         name: dirent.name,
         path: full,
@@ -148,10 +201,11 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
     entries.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name))
     const parent = path.dirname(target)
     const isDriveRoot = parent === target
+    const isAllowedRoot = allowedRoots.length > 0 && allowedRoots.some(root => workspaceKey(root) === workspaceKey(realOrResolved(target)))
     return {
       current: target,
-      parent: isDriveRoot ? '' : parent,
-      canGoUp: process.platform === 'win32' ? true : !isDriveRoot,
+      parent: (isDriveRoot || isAllowedRoot) ? '' : parent,
+      canGoUp: isAllowedRoot ? allowedRoots.length > 1 : (process.platform === 'win32' ? true : !isDriveRoot),
       entries: entries.slice(0, 200),
     }
   }
@@ -164,6 +218,9 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
         const trimmed = typeof inputPath === 'string' ? inputPath.trim() : ''
         if (trimmed === '') throw new FixerError('invalid-path', '请输入有效的 Git 仓库路径')
         const resolved = path.resolve(trimmed)
+        if (!isPathWithinRoots(resolved, allowedRoots)) {
+          throw new FixerError('forbidden-path', '不允许添加白名单目录之外的 Git 仓库')
+        }
         if (!existsSync(resolved)) throw new FixerError('not-found', `目录不存在：${resolved}`)
         let info
         try {
@@ -172,6 +229,9 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
           throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
         }
         if (!info) throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
+        if (!isPathWithinRoots(info.root, allowedRoots)) {
+          throw new FixerError('forbidden-path', '不允许添加白名单目录之外的 Git 仓库')
+        }
         const lockPath = registryLockPath(registryPath)
         await mkdir(path.dirname(lockPath), { recursive: true })
         return withFileLock(lockPath, async () => {

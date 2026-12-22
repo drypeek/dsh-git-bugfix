@@ -13,6 +13,11 @@ const AUTO_SHUTDOWN_MS = 15_000
 
 interface CliOptions {
   port: number
+  host: string
+  serverMode: boolean
+  authToken: string
+  publicOrigins: string[]
+  allowedRoots: string[]
   noOpen: boolean
   appMode: boolean
   foreground: boolean
@@ -24,8 +29,17 @@ interface CliOptions {
   help: boolean
 }
 
+function splitCsv(value: string): string[] {
+  return value.split(',').map(item => item.trim()).filter(Boolean)
+}
+
 function parseArgs(argv: string[]): CliOptions {
   let port = 0
+  let host = '127.0.0.1'
+  let serverMode = false
+  let authToken = process.env.BUGFIX_AUTH_TOKEN?.trim() ?? ''
+  const publicOrigins: string[] = process.env.BUGFIX_PUBLIC_ORIGIN ? splitCsv(process.env.BUGFIX_PUBLIC_ORIGIN) : []
+  const allowedRoots: string[] = process.env.BUGFIX_ALLOWED_ROOTS ? splitCsv(process.env.BUGFIX_ALLOWED_ROOTS) : []
   let noOpen = false
   let appMode = false
   let foreground = false
@@ -43,12 +57,38 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === '--app') appMode = true
     else if (arg === '--foreground' || arg === '-f') foreground = true
     else if (arg === '--serve') serve = true
+    else if (arg === '--server') {
+      serverMode = true
+      foreground = true
+      noOpen = true
+    }
     else if (arg === '--allow-auto-approve') allowAutoApprove = true
     else if (arg === '--port' && argv[i + 1]) port = Number(argv[++i]) || 0
+    else if (arg === '--host' && argv[i + 1]) host = argv[++i].trim()
+    else if (arg === '--auth-token' && argv[i + 1]) authToken = argv[++i].trim()
+    else if (arg === '--public-origin' && argv[i + 1]) publicOrigins.push(...splitCsv(argv[++i]))
+    else if (arg === '--allowed-roots' && argv[i + 1]) allowedRoots.push(...splitCsv(argv[++i]))
     else if (arg === '--cwd' && argv[i + 1]) cwd = path.resolve(argv[++i])
     else if (arg === '--lang' && argv[i + 1]) lang = argv[++i]
   }
-  return { port, noOpen, appMode, foreground, serve, shortcut, allowAutoApprove, cwd, lang, help }
+  if (serverMode && allowedRoots.length === 0) allowedRoots.push(cwd)
+  return {
+    port,
+    host,
+    serverMode,
+    authToken,
+    publicOrigins,
+    allowedRoots,
+    noOpen,
+    appMode,
+    foreground,
+    serve,
+    shortcut,
+    allowAutoApprove,
+    cwd,
+    lang,
+    help,
+  }
 }
 
 function isChineseLocale(explicitLang: string): boolean {
@@ -86,11 +126,23 @@ function openBrowser(url: string, appMode: boolean): void {
   child.unref()
 }
 
-function printSummary(url: string, pid: number, engines: CliEngineInfo[], foreground: boolean, zh: boolean): void {
+function printSummary(
+  url: string,
+  pid: number,
+  engines: CliEngineInfo[],
+  foreground: boolean,
+  zh: boolean,
+  serverInfo?: { host: string; port: number; allowedRoots: string[]; hasExplicitToken: boolean },
+): void {
   console.log('')
   if (zh) {
     console.log(`  AI 缺陷自动修复台已启动（PID ${pid}）：`)
     console.log(`  ${url}`)
+    if (serverInfo) {
+      console.log(`  监听地址：${serverInfo.host}:${serverInfo.port}（服务器常驻模式）`)
+      console.log(`  允许目录：${serverInfo.allowedRoots.join(', ')}`)
+      console.log(`  访问鉴权：${serverInfo.hasExplicitToken ? '已使用固定访问密钥（登录页输入）' : '已生成临时随机密钥'}`)
+    }
     console.log('')
     console.log('  本机 AI CLI 检测结果：')
     for (const engine of engines) {
@@ -106,6 +158,11 @@ function printSummary(url: string, pid: number, engines: CliEngineInfo[], foregr
   } else {
     console.log(`  AI Bug Fix Workbench is running (PID ${pid}):`)
     console.log(`  ${url}`)
+    if (serverInfo) {
+      console.log(`  Listening: ${serverInfo.host}:${serverInfo.port} (server mode)`)
+      console.log(`  Allowed roots: ${serverInfo.allowedRoots.join(', ')}`)
+      console.log(`  Auth: ${serverInfo.hasExplicitToken ? 'fixed token configured (login form)' : 'ephemeral random token'}`)
+    }
     console.log('')
     console.log('  Detected AI CLI engines:')
     for (const engine of engines) {
@@ -129,15 +186,20 @@ function printHelp(zh: boolean): void {
       '      git-bugfix shortcut',
       '',
       '选项:',
-      '  --port <N>         绑定 127.0.0.1 端口（默认 3890，占用时改用随机端口）',
-      '  --cwd <目录>       启动时自动添加/选中的 Git 仓库目录',
-      '  --app              使用 Edge/Chrome 独立应用窗口打开（Windows）',
-      '  --no-open          启动后不自动打开浏览器',
-      '  --allow-auto-approve  仅用于可信项目，允许 CLI 自动批准工具操作',
-      '  --lang <zh|en>     指定终端提示语言（默认跟随系统）',
-      '  -f, --foreground   保持前台运行（关闭无连接自动退出）',
-      '  shortcut           在桌面创建 --app 模式启动快捷方式（Windows）',
-      '  -h, --help         显示帮助信息',
+      '  --port <N>             绑定端口（默认 3890，本机占用时改用随机端口）',
+      '  --cwd <目录>           启动时自动添加/选中的 Git 仓库目录',
+      '  --app                  使用 Edge/Chrome 独立应用窗口打开（Windows）',
+      '  --no-open              启动后不自动打开浏览器',
+      '  --allow-auto-approve   仅用于可信项目，允许 CLI 自动批准工具操作',
+      '  --lang <zh|en>         指定终端提示语言（默认跟随系统）',
+      '  -f, --foreground       保持前台运行（关闭无连接自动退出）',
+      '  --server               启用团队服务器常驻模式（登录页鉴权 + 禁用退出服务）',
+      '  --host <地址>          绑定地址（默认 127.0.0.1；非本机地址须配访问密钥）',
+      '  --auth-token <密钥>    固定访问密钥（也可通过 BUGFIX_AUTH_TOKEN 设置）',
+      '  --public-origin <URL>  反向代理外部地址，逗号分隔（也可配 BUGFIX_PUBLIC_ORIGIN）',
+      '  --allowed-roots <目录> 允许浏览/添加仓库的白名单根目录，逗号分隔（也可配 BUGFIX_ALLOWED_ROOTS）',
+      '  shortcut               在桌面创建 --app 模式启动快捷方式（Windows）',
+      '  -h, --help             显示帮助信息',
     ].join('\n'))
     return
   }
@@ -146,15 +208,20 @@ function printHelp(zh: boolean): void {
     '       git-bugfix shortcut',
     '',
     'Options:',
-    '  --port <N>         Port to bind on 127.0.0.1 (default: 3890, falls back if busy)',
-    '  --cwd <dir>        Initial Git repository directory to add/select',
-    '  --app              Open in a standalone Edge/Chrome app window (Windows)',
-    '  --no-open          Do not open the browser automatically',
-    '  --allow-auto-approve  Allow CLI auto-approval for trusted projects only',
-    '  --lang <zh|en>     Terminal output language (default: follow system locale)',
-    '  -f, --foreground   Keep server attached to this terminal (disable auto-shutdown)',
-    '  shortcut           Create a Windows Desktop shortcut launching --app mode',
-    '  -h, --help         Show this help message',
+    '  --port <N>             Port to bind (default: 3890, falls back if busy locally)',
+    '  --cwd <dir>            Initial Git repository directory to add/select',
+    '  --app                  Open in a standalone Edge/Chrome app window (Windows)',
+    '  --no-open              Do not open the browser automatically',
+    '  --allow-auto-approve   Allow CLI auto-approval for trusted projects only',
+    '  --lang <zh|en>         Terminal output language (default: follow system locale)',
+    '  -f, --foreground       Keep server attached to this terminal (disable auto-shutdown)',
+    '  --server               Enable persistent team server mode (login form + disable Quit Server)',
+    '  --host <addr>          Host to bind (default: 127.0.0.1; non-loopback requires auth token)',
+    '  --auth-token <token>   Fixed access token (or set BUGFIX_AUTH_TOKEN)',
+    '  --public-origin <url>  Allowed reverse-proxy origin(s), comma-separated (or BUGFIX_PUBLIC_ORIGIN)',
+    '  --allowed-roots <dirs> Allowed root dir(s) for repos, comma-separated (or BUGFIX_ALLOWED_ROOTS)',
+    '  shortcut               Create a Windows Desktop shortcut launching --app mode',
+    '  -h, --help             Show this help message',
   ].join('\n'))
 }
 
@@ -227,10 +294,15 @@ async function main() {
   try {
     const handle = await createStandaloneServer({
       port: opts.port > 0 ? opts.port : DEFAULT_PORT,
-      fallbackToRandomPort: opts.port === 0,
+      host: opts.host,
+      serverMode: opts.serverMode,
+      authToken: opts.authToken || undefined,
+      publicOrigins: opts.publicOrigins,
+      allowedRoots: opts.allowedRoots,
+      fallbackToRandomPort: !opts.serverMode && opts.port === 0,
       initialCwd: opts.cwd,
       allowAutoApprove: opts.allowAutoApprove,
-      autoShutdownMs: opts.foreground ? 0 : AUTO_SHUTDOWN_MS,
+      autoShutdownMs: opts.foreground || opts.serverMode ? 0 : AUTO_SHUTDOWN_MS,
       onShutdown: () => process.exit(0),
     })
     const engines = await detectCliEngines()
@@ -238,7 +310,21 @@ async function main() {
     if (process.connected) process.send?.({ url: handle.url, pid: process.pid, engines })
 
     if (opts.foreground) {
-      printSummary(handle.url, process.pid, engines, true, zh)
+      printSummary(
+        handle.url,
+        process.pid,
+        engines,
+        true,
+        zh,
+        opts.serverMode
+          ? {
+              host: handle.host,
+              port: handle.port,
+              allowedRoots: opts.allowedRoots,
+              hasExplicitToken: opts.authToken !== '',
+            }
+          : undefined,
+      )
       if (!opts.noOpen) openBrowser(handle.url, opts.appMode)
     }
 

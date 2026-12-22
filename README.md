@@ -75,6 +75,23 @@ git-bugfix
 
 普通修复在独立 worktree 运行。Web 默认跳过自动生成简报，手动刷新简报会在原仓库运行，AI 冲突处理会在实际合并目录运行。退出时请等待任务收尾完成。多个窗口可以选择不同项目，同一仓库出现状态冲突时请刷新后重试。登录链接包含本次服务的访问凭证，请勿分享。
 
+#### 服务器部署模式（可选）
+
+- **个人远程开发机（推荐 SSH 端口转发，零额外配置）**：
+  在服务器上运行 `git-bugfix --foreground --no-open --port 3890`，本机执行 `ssh -L 3890:127.0.0.1:3890 user@your-server`，再用本机浏览器打开终端打印的地址。
+- **团队内网常驻服务（`--server` 模式）**：
+  ```bash
+  BUGFIX_AUTH_TOKEN="替换为至少16位随机密钥" git-bugfix --server \
+    --host 0.0.0.0 --port 3890 \
+    --allowed-roots /srv/repos \
+    --public-origin https://bugfix.company.com
+  ```
+  - 未认证访问 `/` 时显示密钥登录页，登录态写入 `HttpOnly; SameSite=Strict` Cookie（HTTPS 反代下自动带 `Secure`）；
+  - 绑定非本机地址时强制要求至少 16 位的访问密钥；
+  - `--allowed-roots` 限制只能浏览和添加白名单目录内的 Git 仓库（未指定时默认锁定在 `--cwd`）；
+  - 自动禁用「退出服务」、桌面快捷方式和打开本机目录等本机专属操作，左下角替换为「退出登录」；
+  - 若前置 Nginx 反向代理，请对 `/api/dsh-git-bugfix/events` 设置 `proxy_buffering off;`。
+
 ### 方式二：作为 DeepSeek Harness（DSH）插件
 
 环境要求：DSH `>= 0.2.2-rc.5`（`< 0.4.0-0`）、Node.js `>= 20`、Git `>= 2.36`。
