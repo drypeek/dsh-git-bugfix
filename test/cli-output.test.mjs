@@ -96,13 +96,14 @@ test('a zero-exit OpenCode error after fixed text never reaches Git auto-apply',
   try {
     const body = [
       '#!/usr/bin/env node',
-      "require('node:fs').writeFileSync('partial.txt', 'not complete')",
+      "import { writeFileSync } from 'node:fs'",
+      "writeFileSync('partial.txt', 'not complete')",
       "console.log(JSON.stringify({type:'text',part:{text:JSON.stringify({status:'fixed',summary:'early',detail:'partial'})}}))",
       "console.log(JSON.stringify({type:'error',error:{message:'provider interrupted'}}))",
     ].join('\n')
     const windows = process.platform === 'win32'
-    await writeFile(path.join(bin, windows ? 'fake.cjs' : 'opencode'), body, { mode: 0o755 })
-    if (windows) await writeFile(path.join(bin, 'opencode.cmd'), '@echo off\r\nnode "%~dp0fake.cjs"\r\n')
+    await writeFile(path.join(bin, windows ? 'fake.mjs' : 'opencode'), body, { mode: 0o755 })
+    if (windows) await writeFile(path.join(bin, 'opencode.cmd'), '@echo off\r\nnode "%~dp0fake.mjs"\r\n')
     process.env.PATH = bin + path.delimiter + original
     const store = new RepoStore({ ctx })
     const fixer = new Fixer({ ctx, store, autoBrief: false })
