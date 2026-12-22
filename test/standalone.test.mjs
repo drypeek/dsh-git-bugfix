@@ -11,6 +11,7 @@ import {
   parseCodexModelsJson,
   parseOpenCodeModels,
 } from '../dist/lib/cli-agents/adapters.js'
+import { resolveShortcutTarget } from '../dist/lib/shortcut.js'
 import { createStandaloneServer } from '../dist/server/index.js'
 import { makeRepo } from './helpers.mjs'
 
@@ -451,4 +452,42 @@ test('server mode enforces auth token, login/logout, allowedRoots, publicOrigins
     await allowedRepo.remove()
     await outsideRepo.remove()
   }
+})
+
+test('resolveShortcutTarget launches standalone CLI in default browser via node or ELECTRON_RUN_AS_NODE', async () => {
+  const entry = 'D:\\pkg\\dist\\cli.js'
+
+  const nodeTarget = await resolveShortcutTarget(entry, {
+    execPath: 'C:\\Program Files\\nodejs\\node.exe',
+    isElectron: false,
+    systemRoot: 'C:\\Windows',
+  })
+  assert.equal(nodeTarget.targetPath, 'C:\\Program Files\\nodejs\\node.exe')
+  assert.equal(nodeTarget.arguments, `"${entry}"`)
+  assert.ok(!nodeTarget.arguments.includes('--app'))
+  assert.ok(nodeTarget.iconLocation.endsWith('shell32.dll,13'))
+
+  const electronWithNode = await resolveShortcutTarget(entry, {
+    execPath: 'C:\\Program Files\\DSH\\DeepSeek Harness.exe',
+    isElectron: true,
+    findNodeExe: async () => 'C:\\Program Files\\nodejs\\node.exe',
+    systemRoot: 'C:\\Windows',
+  })
+  assert.equal(electronWithNode.targetPath, 'C:\\Program Files\\nodejs\\node.exe')
+  assert.equal(electronWithNode.arguments, `"${entry}"`)
+  assert.ok(!electronWithNode.arguments.includes('--app'))
+
+  const electronFallback = await resolveShortcutTarget(entry, {
+    execPath: 'C:\\Program Files\\DSH\\DeepSeek Harness.exe',
+    isElectron: true,
+    findNodeExe: async () => null,
+    comSpec: 'C:\\Windows\\System32\\cmd.exe',
+    systemRoot: 'C:\\Windows',
+  })
+  assert.equal(electronFallback.targetPath, 'C:\\Windows\\System32\\cmd.exe')
+  assert.equal(
+    electronFallback.arguments,
+    `/c set "ELECTRON_RUN_AS_NODE=1" && "C:\\Program Files\\DSH\\DeepSeek Harness.exe" "${entry}"`,
+  )
+  assert.ok(!electronFallback.arguments.includes('--app'))
 })

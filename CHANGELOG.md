@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- 修复在 DSH 桌面端点击「创建独立工作台桌面快捷方式」时，快捷方式目标指向 DSH Electron 主程序而非独立 Web 服务的问题（优先解析本机 `node.exe`，无全局 Node 时通过 `ELECTRON_RUN_AS_NODE=1` 兜底，并设置独立 Web 图标）。
+- 桌面快捷方式改为使用系统默认浏览器标签页打开，不再强制 `--app` 独立窗口模式。
+
 ## 0.6.0
 
 - **独立本地 Web 工作台**：新增 `git-bugfix` / `dsh-git-bugfix` CLI 入口（支持 `npx dsh-git-bugfix`、`npm install -g dsh-git-bugfix`、`--app` 独立应用窗口和 `git-bugfix shortcut` 桌面快捷方式）。复用现有 `Fixer`、工作台和 Diff 视图，左侧提供多仓库列表与本地目录浏览（记录保存在 `~/.dsh-git-bugfix/workspaces.json`），支持中英文终端提示与界面切换；关闭全部页面 15 秒后自动退出（修复进行中会等待任务结束），侧边栏底部提供「退出服务」按钮。

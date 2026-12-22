@@ -198,7 +198,7 @@ function printHelp(zh: boolean): void {
       '  --auth-token <密钥>    固定访问密钥（也可通过 BUGFIX_AUTH_TOKEN 设置）',
       '  --public-origin <URL>  反向代理外部地址，逗号分隔（也可配 BUGFIX_PUBLIC_ORIGIN）',
       '  --allowed-roots <目录> 允许浏览/添加仓库的白名单根目录，逗号分隔（也可配 BUGFIX_ALLOWED_ROOTS）',
-      '  shortcut               在桌面创建 --app 模式启动快捷方式（Windows）',
+      '  shortcut               在桌面创建启动快捷方式（Windows，默认浏览器打开）',
       '  -h, --help             显示帮助信息',
     ].join('\n'))
     return
@@ -220,7 +220,7 @@ function printHelp(zh: boolean): void {
     '  --auth-token <token>   Fixed access token (or set BUGFIX_AUTH_TOKEN)',
     '  --public-origin <url>  Allowed reverse-proxy origin(s), comma-separated (or BUGFIX_PUBLIC_ORIGIN)',
     '  --allowed-roots <dirs> Allowed root dir(s) for repos, comma-separated (or BUGFIX_ALLOWED_ROOTS)',
-    '  shortcut               Create a Windows Desktop shortcut launching --app mode',
+    '  shortcut               Create a Windows Desktop shortcut (opens in default browser)',
     '  -h, --help             Show this help message',
   ].join('\n'))
 }

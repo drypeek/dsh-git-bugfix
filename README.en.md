@@ -82,7 +82,7 @@ Useful flags:
 
 - `git-bugfix --allow-auto-approve` opts into provider-specific automatic approval for trusted projects only.
 - `git-bugfix --app`: opens in a standalone Edge/Chrome app window on Windows;
-- `git-bugfix shortcut`: creates a Windows Desktop shortcut for `--app` mode;
+- `git-bugfix shortcut`: creates a Windows Desktop shortcut (opens in your default browser);
 - `git-bugfix --cwd <repo>`: adds and selects that Git repo on startup;
 - `git-bugfix --port <port>`: binds a specific port (default `3890`, falls back to a random port if busy);
 - `git-bugfix --lang zh|en`: overrides CLI message language (defaults to system locale);
