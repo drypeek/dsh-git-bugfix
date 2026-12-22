@@ -44,6 +44,18 @@ interface OpenDiffTab {
   params: Record<string, string>
 }
 
+export function chooseInitialWorkspaceRoot(
+  currentRoot: string,
+  workspaces: WorkspaceEntry[],
+  initialRoot: string,
+  invalidStartup: string,
+): string {
+  if (currentRoot !== '' && workspaces.some(item => item.root === currentRoot)) return currentRoot
+  if (invalidStartup.trim() !== '') return ''
+  if (initialRoot !== '' && workspaces.some(item => item.root === initialRoot)) return initialRoot
+  return workspaces[0]?.root ?? ''
+}
+
 export function App() {
   const [lang, setLang] = useState<'zh' | 'en'>(() => (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en'))
   const langRef = useRef<'zh' | 'en'>(lang)
@@ -51,6 +63,7 @@ export function App() {
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([])
   const [activeRoot, setActiveRoot] = useState('')
   const [engines, setEngines] = useState<EngineInfo[]>([])
+  const [allowAutoApprove, setAllowAutoApprove] = useState(false)
   const [selectedEngine, setSelectedEngine] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [modelMemory, setModelMemory] = useState<Record<string, string>>({})
@@ -67,9 +80,18 @@ export function App() {
   const [browseCanGoUp, setBrowseCanGoUp] = useState(false)
   const [browseEntries, setBrowseEntries] = useState<DirectoryEntry[]>([])
   const [modalError, setModalError] = useState('')
+  const [startupError, setStartupError] = useState('')
   const [stopped, setStopped] = useState(false)
   const [quitConfirm, setQuitConfirm] = useState(false)
   const [quitError, setQuitError] = useState('')
+  const modelsRequestRef = useRef(0)
+  const settingsRequestRef = useRef(0)
+  const settingsAbortRef = useRef<AbortController | undefined>(undefined)
+  const browseRequestRef = useRef(0)
+  const workspaceRequestRef = useRef(0)
+  const enginesRequestRef = useRef(0)
+  const activeRootRef = useRef(activeRoot)
+  activeRootRef.current = activeRoot
 
   // Stable translator reference so toggling EN/中 never unmounts Workbench/DiffPane.
   const t: TranslateFn = useCallback((key: string) => {
@@ -78,6 +100,7 @@ export function App() {
   }, [])
 
   const webCtx: ClientPluginContext = useMemo(() => ({
+    standalone: true,
     locale: {
       bind: () => t,
       register: () => () => {},
@@ -93,7 +116,7 @@ export function App() {
     sidebarRight: {
       openTab: (_kind: string, options: { params: Record<string, string> }) => {
         const params = options?.params ?? {}
-        setDiffTab({ contentId: params.file ?? params.kind ?? 'diff', params })
+        setDiffTab({ contentId: JSON.stringify([params.cwd, params.key, params.conflict, params.file]), params })
       },
     },
   }), [t])
@@ -102,25 +125,36 @@ export function App() {
   const DiffPane = useMemo(() => createDiffView(t), [t])
 
   const loadWorkspaces = useCallback(async () => {
+    const requestId = ++workspaceRequestRef.current
     try {
       const res = await fetch('/api/dsh-git-bugfix/workspaces')
       const data = await res.json().catch(() => null)
+      if (requestId !== workspaceRequestRef.current) return
       if (res.ok && data?.ok === true && Array.isArray(data.workspaces)) {
-        setWorkspaces(data.workspaces)
-        setActiveRoot(prev => {
-          if (prev !== '' && data.workspaces.some((w: WorkspaceEntry) => w.root === prev)) return prev
-          return data.workspaces[0]?.root ?? ''
-        })
+        const nextWorkspaces = data.workspaces as WorkspaceEntry[]
+        const initialRoot = typeof data.initialRoot === 'string' ? data.initialRoot.trim() : ''
+        const invalidStartup = typeof data.invalidStartup === 'string' ? data.invalidStartup.trim() : ''
+        setWorkspaces(nextWorkspaces)
+        setAllowAutoApprove(data.allowAutoApprove === true)
+        setStartupError(invalidStartup)
+        setActiveRoot(prev => chooseInitialWorkspaceRoot(prev, nextWorkspaces, initialRoot, invalidStartup))
+      } else {
+        const detail = typeof data?.error === 'string' && data.error !== '' ? data.error : `HTTP ${res.status}`
+        setStartupError(`${t('web.workspaceLoadFailed')} ${detail}`)
       }
-    } catch {
-      // Best-effort initial load.
+    } catch (error) {
+      if (requestId !== workspaceRequestRef.current) return
+      const detail = error instanceof Error ? error.message : String(error)
+      setStartupError(`${t('web.workspaceLoadFailed')} ${detail}`)
     }
-  }, [])
+  }, [t])
 
   const loadEngines = useCallback(async () => {
+    const requestId = ++enginesRequestRef.current
     try {
       const res = await fetch('/api/dsh-git-bugfix/engines')
       const data = await res.json().catch(() => null)
+      if (requestId !== enginesRequestRef.current) return
       if (res.ok && data?.ok === true && Array.isArray(data.engines)) {
         setEngines(data.engines)
       }
@@ -174,14 +208,20 @@ export function App() {
   }, [])
 
   const loadModels = useCallback(async (engineId: string, refresh = false) => {
+    const requestId = ++modelsRequestRef.current
+    const isCurrent = () => requestId === modelsRequestRef.current
     if (engineId === '') {
-      setModelsData(null)
+      if (isCurrent()) {
+        setModelsData(null)
+        setModelsLoading(false)
+      }
       return
     }
     setModelsLoading(true)
     try {
       const res = await fetch(`/api/dsh-git-bugfix/engines/models?engine=${encodeURIComponent(engineId)}${refresh ? '&refresh=1' : ''}`)
       const data = await res.json().catch(() => null)
+      if (!isCurrent()) return
       if (res.ok && data?.ok === true) {
         setModelsData({
           engine: data.engine ?? engineId,
@@ -194,11 +234,38 @@ export function App() {
         setModelsData({ engine: engineId, source: 'manual', defaultModel: '', models: [], error: data?.error ?? `HTTP ${res.status}` })
       }
     } catch (error) {
+      if (!isCurrent()) return
       setModelsData({ engine: engineId, source: 'manual', defaultModel: '', models: [], error: error instanceof Error ? error.message : String(error) })
     } finally {
-      setModelsLoading(false)
+      if (isCurrent()) setModelsLoading(false)
     }
   }, [])
+
+  const beginSettingsRequest = useCallback((root: string) => {
+    settingsAbortRef.current?.abort()
+    const requestId = ++settingsRequestRef.current
+    const controller = new AbortController()
+    settingsAbortRef.current = controller
+    setEngineBusy(true)
+    return {
+      requestId,
+      controller,
+      isCurrent: () => requestId === settingsRequestRef.current && activeRootRef.current === root,
+    }
+  }, [])
+
+  useEffect(() => {
+    settingsAbortRef.current?.abort()
+    settingsAbortRef.current = undefined
+    settingsRequestRef.current += 1
+    setEngineBusy(false)
+    setEngineError('')
+    setModelMemory({})
+    setSelectedModel('')
+    setSelectedEngine('')
+    setCustomModelInput('')
+    if (activeRoot) setStartupError('')
+  }, [activeRoot])
 
   useEffect(() => {
     if (activeRoot === '') {
@@ -209,10 +276,16 @@ export function App() {
     }
     let cancelled = false
     const sid = `standalone:${activeRoot}`
-    void fetch(`/api/dsh-git-bugfix/state?sessionId=${encodeURIComponent(sid)}&cwd=${encodeURIComponent(activeRoot)}`)
-      .then(res => res.json())
+    const stateRequestGeneration = settingsRequestRef.current
+    const controller = new AbortController()
+    void fetch(`/api/dsh-git-bugfix/state?sessionId=${encodeURIComponent(sid)}&cwd=${encodeURIComponent(activeRoot)}`, { signal: controller.signal })
+      .then(async res => {
+        const payload = await res.json().catch(() => null)
+        if (!res.ok || payload?.ok !== true || payload?.state === undefined) throw new Error('state load failed')
+        return payload
+      })
       .then(payload => {
-        if (cancelled) return
+        if (cancelled || stateRequestGeneration !== settingsRequestRef.current) return
         const saved = payload?.state?.settings?.subagentProvider
         const savedModel = typeof payload?.state?.settings?.subagentModel === 'string' ? payload.state.settings.subagentModel : ''
         const rawMap = payload?.state?.settings?.subagentModels
@@ -223,6 +296,7 @@ export function App() {
           const activeModel = savedModel || savedMap[saved] || ''
           setSelectedModel(activeModel)
           setCustomModelInput(activeModel)
+          setCustomMode(false)
         } else {
           const first = engines.find(item => item.available)
           const fallbackId = first?.id ?? ''
@@ -230,21 +304,26 @@ export function App() {
           setSelectedEngine(fallbackId)
           setSelectedModel(fallbackModel)
           setCustomModelInput(fallbackModel)
+          setCustomMode(false)
         }
       })
       .catch(() => {
-        if (cancelled) return
+        if (controller.signal.aborted || cancelled || stateRequestGeneration !== settingsRequestRef.current) return
         const first = engines.find(item => item.available)
         setSelectedEngine(first?.id ?? '')
         setSelectedModel('')
         setCustomModelInput('')
       })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
   }, [activeRoot, engines])
 
   useEffect(() => {
     const info = engines.find(item => item.id === selectedEngine)
     if (!selectedEngine || !info?.available) {
+      modelsRequestRef.current += 1
       setModelsData(null)
       setModelsLoading(false)
       return
@@ -263,15 +342,17 @@ export function App() {
     setCustomModelInput(remembered)
     setCustomMode(false)
     if (activeRoot === '') return
-    setEngineBusy(true)
+    const request = beginSettingsRequest(activeRoot)
     try {
       const sid = `standalone:${activeRoot}`
       const res = await fetch('/api/dsh-git-bugfix/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId: sid, cwd: activeRoot, subagentProvider: engineId }),
+        signal: request.controller.signal,
       })
       const data = await res.json().catch(() => null)
+      if (!request.isCurrent()) return
       if (!res.ok || data?.ok !== true) {
         setSelectedEngine(previousEngine)
         setSelectedModel(previousModel)
@@ -286,14 +367,18 @@ export function App() {
         }
       }
     } catch (error) {
+      if (!request.isCurrent()) return
       setSelectedEngine(previousEngine)
       setSelectedModel(previousModel)
       setCustomModelInput(previousModel)
       setEngineError(error instanceof Error ? error.message : String(error))
     } finally {
-      setEngineBusy(false)
+      if (request.isCurrent()) {
+        setEngineBusy(false)
+        if (settingsAbortRef.current === request.controller) settingsAbortRef.current = undefined
+      }
     }
-  }, [activeRoot, modelMemory, selectedEngine, selectedModel])
+  }, [activeRoot, beginSettingsRequest, modelMemory, selectedEngine, selectedModel])
 
   const selectModel = useCallback(async (modelValue: string) => {
     const trimmed = modelValue.trim()
@@ -306,15 +391,17 @@ export function App() {
       setModelMemory(prev => ({ ...prev, [selectedEngine]: trimmed }))
     }
     if (activeRoot === '') return
-    setEngineBusy(true)
+    const request = beginSettingsRequest(activeRoot)
     try {
       const sid = `standalone:${activeRoot}`
       const res = await fetch('/api/dsh-git-bugfix/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId: sid, cwd: activeRoot, subagentProvider: selectedEngine, subagentModel: trimmed }),
+        signal: request.controller.signal,
       })
       const data = await res.json().catch(() => null)
+      if (!request.isCurrent()) return
       if (!res.ok || data?.ok !== true) {
         setSelectedModel(previous)
         setCustomModelInput(previous)
@@ -324,14 +411,18 @@ export function App() {
         setModelMemory(data.state.settings.subagentModels)
       }
     } catch (error) {
+      if (!request.isCurrent()) return
       setSelectedModel(previous)
       setCustomModelInput(previous)
       setModelMemory(previousMap)
       setEngineError(error instanceof Error ? error.message : String(error))
     } finally {
-      setEngineBusy(false)
+      if (request.isCurrent()) {
+        setEngineBusy(false)
+        if (settingsAbortRef.current === request.controller) settingsAbortRef.current = undefined
+      }
     }
-  }, [activeRoot, modelMemory, selectedEngine, selectedModel])
+  }, [activeRoot, beginSettingsRequest, modelMemory, selectedEngine, selectedModel])
 
   const refreshEnginesAndModels = useCallback(() => {
     setEngineError('')
@@ -340,10 +431,12 @@ export function App() {
   }, [loadEngines, loadModels, selectedEngine])
 
   const browse = useCallback(async (dirPath: string) => {
+    const requestId = ++browseRequestRef.current
     setModalError('')
     try {
       const res = await fetch(`/api/dsh-git-bugfix/workspaces/browse?path=${encodeURIComponent(dirPath)}`)
       const data = await res.json().catch(() => null)
+      if (requestId !== browseRequestRef.current) return
       if (!res.ok || data?.ok !== true) {
         setModalError(data?.error ?? `HTTP ${res.status}`)
         return
@@ -353,6 +446,7 @@ export function App() {
       setBrowseCanGoUp(data.canGoUp === true)
       setBrowseEntries(Array.isArray(data.entries) ? data.entries : [])
     } catch (error) {
+      if (requestId !== browseRequestRef.current) return
       setModalError(error instanceof Error ? error.message : String(error))
     }
   }, [])
@@ -376,6 +470,8 @@ export function App() {
         setModalError(data?.error ?? `HTTP ${res.status}`)
         return
       }
+      workspaceRequestRef.current++
+      browseRequestRef.current++
       setWorkspaces(data.workspaces ?? [])
       if (data.workspace?.root) {
         setActiveRoot(data.workspace.root)
@@ -401,8 +497,9 @@ export function App() {
         setActiveRoot(prev => (prev === root ? (data.workspaces[0]?.root ?? '') : prev))
         if (activeRoot === root) setDiffTab(null)
       }
-    } catch {
-      // Ignore transient network failure.
+      else setStartupError(data?.error ?? `HTTP ${res.status}`)
+    } catch (error) {
+      setStartupError(error instanceof Error ? error.message : String(error))
     }
   }, [activeRoot])
 
@@ -540,6 +637,17 @@ export function App() {
         })(),
         engineError !== '' && h('div', { className: 'sw-err' }, engineError),
       ),
+      h('div', { className: 'sw-execution-note' },
+        h('div', { className: 'sw-execution-note-title' }, t('web.executionTitle')),
+        h('div', { className: 'sw-execution-note-line' },
+          t('web.executionDirectory'),
+          activeRoot === '' ? t('web.executionDirectoryUnset') : ` ${activeRoot}`,
+        ),
+        h('div', { className: 'sw-execution-note-line' },
+          allowAutoApprove ? t('web.autoApproveEnabled') : t('web.autoApproveDisabled'),
+        ),
+        h('div', { className: 'sw-execution-note-line' }, t('web.briefDefault')),
+      ),
       h('div', { className: 'sw-section-head' },
         h('span', null, lang === 'zh' ? '项目仓库' : 'Repositories'),
         h('button', { type: 'button', className: 'sw-add-btn', onClick: openAddModal }, lang === 'zh' ? '+ 添加' : '+ Add'),
@@ -569,6 +677,7 @@ export function App() {
         }, '×'),
         )),
       ),
+      startupError !== '' && h('div', { className: 'sw-err sw-startup-error' }, startupError),
       h('div', { className: 'sw-sidebar-foot' },
         quitConfirm
           ? h('div', { className: 'sw-quit-confirm' },
@@ -614,7 +723,7 @@ export function App() {
           ),
         ),
         h('div', { className: 'sw-diff-body' },
-          h(DiffPane, { useTabInfo: () => ({ tab: diffTab }) }),
+          h(DiffPane, { useTabInfo: () => ({ tab: { contentId: diffTab.contentId, navigation: { params: diffTab.params } } }) }),
         ),
       ),
     ),
@@ -632,7 +741,10 @@ export function App() {
               className: 'sw-input',
               value: pathInput,
               placeholder: lang === 'zh' ? '输入 Git 仓库本地路径…' : 'Enter local Git repository path...',
-              onChange: (event: any) => setPathInput(event.target.value),
+              onChange: (event: any) => {
+                browseRequestRef.current++
+                setPathInput(event.target.value)
+              },
               onKeyDown: (event: any) => {
                 if (event.key === 'Enter' && pathInput.trim() !== '') void addWorkspace(pathInput)
               },

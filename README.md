@@ -55,6 +55,7 @@ git-bugfix
 
 常用参数：
 
+- `git-bugfix --allow-auto-approve`：仅对可信仓库启用 CLI 的自动批准模式，具体范围取决于引擎；
 - `git-bugfix --app`：在 Windows 上优先用 Edge / Chrome 独立应用窗口打开（无多余标签栏）；
 - `git-bugfix shortcut`：在 Windows 桌面生成启动快捷方式，双击即可打开；
 - `git-bugfix --cwd <仓库路径>`：启动时自动把指定仓库加入左侧列表并选中；
@@ -67,6 +68,12 @@ git-bugfix
 - 服务只监听 `127.0.0.1` 并带一次性 Token 校验；
 - 关闭全部工作台页面 **15 秒** 后服务会自动退出（若还有修复在跑，会等任务结束再退），也可以随时点左侧栏底部的 **「退出服务」** 立即关闭；
 - 添加过的仓库列表保存在 `~/.dsh-git-bugfix/workspaces.json`，下次打开还在。
+
+#### 执行权限与项目数据
+
+独立 Web 默认使用受限的 CLI 参数，不主动开启完整的自动批准。CLI 仍可根据本机配置读写文件、执行命令，并将缺陷描述、代码或截图发送给所选模型服务。请先确认仓库可信，并检查 CLI 的权限和数据处理设置。Git worktree 只隔离工作目录，不能限制外部程序的系统权限。插件自身的 Git 限制也不约束独立 CLI。
+
+普通修复在独立 worktree 运行。Web 默认跳过自动生成简报，手动刷新简报会在原仓库运行，AI 冲突处理会在实际合并目录运行。退出时请等待任务收尾完成。多个窗口可以选择不同项目，同一仓库出现状态冲突时请刷新后重试。登录链接包含本次服务的访问凭证，请勿分享。
 
 ### 方式二：作为 DeepSeek Harness（DSH）插件
 
@@ -140,6 +147,7 @@ flowchart TD
 npm run build
 npm run check
 npm test
+npm run test:web  # 需要本机 Windows Edge 或其他系统上的 Chrome
 npm run verify:package
 ```
 

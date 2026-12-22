@@ -31,6 +31,11 @@ export interface CliRunOptions {
   cwd: string
   prompt: string
   model?: string
+  /**
+   * Opt in to provider-specific automatic approval modes. Standalone Web
+   * defaults to the provider's workspace-scoped, non-interactive mode.
+   */
+  allowAutoApprove?: boolean
   signal?: AbortSignal
   timeoutMs?: number
 }

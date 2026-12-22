@@ -10,14 +10,15 @@ import { hasActiveFixes } from '../lib/fixer/runtime.js'
 import { createFixerRoutes, jsonResponse } from '../lib/http-routes.js'
 import { RepoStore } from '../lib/state.js'
 import { createWorkspaceStore } from './workspaces.js'
+import { repositoryBusy } from '../lib/fixer/operations.js'
 
-const COOKIE_NAME = 'bf_token'
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 
 export interface StandaloneServerOptions {
   port?: number
   host?: string
   initialCwd?: string
+  allowAutoApprove?: boolean
   webBundlePath?: string
   registryPath?: string
   fallbackToRandomPort?: boolean
@@ -82,6 +83,16 @@ async function readNodeBody(req: IncomingMessage): Promise<Buffer> {
     chunks.push(buf)
   }
   return Buffer.concat(chunks)
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const text = (await readNodeBody(req)).toString('utf8').trim()
+  if (!text) return {}
+  try {
+    const body = JSON.parse(text)
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body
+  } catch { /* handled below */ }
+  throw new FixerError('invalid-json', '请求 JSON 格式无效')
 }
 
 async function sendWebResponse(res: ServerResponse, webRes: Response): Promise<void> {
@@ -151,18 +162,25 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
   const defaultBundle = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web.js')
   const webBundlePath = options.webBundlePath ?? defaultBundle
 
+  let initialRoot = ''
+  let invalidStartup = ''
   if (options.initialCwd) {
-    await workspaces.add(options.initialCwd).catch(() => {})
+    try {
+      initialRoot = (await workspaces.add(options.initialCwd)).workspace.root
+    } catch (error) {
+      invalidStartup = error instanceof Error ? error.message : String(error)
+    }
   }
+  const allowAutoApprove = options.allowAutoApprove === true
 
   const logger = {
     info: (msg: unknown) => console.log(String(msg)),
     warn: (msg: unknown) => console.warn(String(msg)),
     error: (msg: unknown) => console.error(String(msg)),
   }
-  const ctx = createStandaloneContext({ logger })
+  const ctx = createStandaloneContext({ logger, allowAutoApprove })
   const store = new RepoStore({ ctx, logger })
-  const fixer = new Fixer({ ctx, store })
+  const fixer = new Fixer({ ctx, store, autoBrief: false })
   const routes = createFixerRoutes(fixer, logger)
   const routeMap = new Map(routes.map(entry => [`${entry.method} ${entry.path}`, entry]))
 
@@ -173,9 +191,12 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
   let shuttingDown = false
   let actualPort = requestedPort
 
+  let requestsInProgress = 0
   const hasAnyActiveWork = (): boolean => {
+    if (requestsInProgress > 0) return true
     for (const record of store.records.values()) {
-      if (hasActiveFixes(record as any) || record.batch?.running === true || record.merge?.aiResolving === true) {
+      if (hasActiveFixes(record) || record.batch.running || record.runtime.mergeAi
+        || record.runtime.briefPromise || repositoryBusy(record)) {
         return true
       }
     }
@@ -184,12 +205,19 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
 
   const abortAllActiveWork = () => {
     for (const record of store.records.values()) {
-      const runtime = (record as any).runtime
-      if (runtime?.active instanceof Map) {
-        for (const entry of runtime.active.values()) {
-          try { entry?.controller?.abort?.(new Error('服务已退出')) } catch { /* ignore */ }
-          try { void entry?.activation?.dispose?.()?.catch?.(() => {}) } catch { /* ignore */ }
-        }
+      const runtime = record.runtime
+      if (record.batch.running) {
+        record.batch.aborted = true
+        runtime.queue.length = 0
+      }
+      for (const entry of [...runtime.active.values(), ...runtime.waiters.values()]) {
+        if (entry.finalizing || entry.kind === 'withdraw') continue
+        entry.nextGuidance = ''
+        entry.controller.abort(new Error('服务正在关闭'))
+      }
+      if (runtime.mergeAi && !runtime.mergeAi.committing) {
+        runtime.mergeAi.cancelled = true
+        runtime.mergeAi.controller.abort(new Error('服务正在关闭'))
       }
     }
   }
@@ -205,26 +233,33 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
     }
   }
 
-  const closeServer = () => new Promise<void>(resolve => {
+  let closing: Promise<void> | undefined
+  const closeServer = () => closing ??= (async () => {
+    shuttingDown = true
     clearTimers()
-    abortAllActiveWork()
     for (const sse of sseResponses) {
-      try {
-        sse.write('event: shutdown\ndata: {}\n\n')
-        sse.end()
-      } catch { /* ignore */ }
+      try { sse.end('event: shutdown\ndata: {}\n\n') } catch { /* disconnected */ }
     }
     sseResponses.clear()
-    server.close(() => resolve())
-    server.closeAllConnections?.()
-  })
+    const closed = new Promise<void>(resolve => server.close(() => resolve()))
+    // Drop partial uploads too. Admitted handlers and CLI tasks are drained below.
+    server.closeAllConnections()
+    abortAllActiveWork()
+    await ctx.stopCli()
+    // A route admitted before shutdown may still be reserving a runner.
+    while (hasAnyActiveWork()) {
+      abortAllActiveWork()
+      await new Promise(resolve => setTimeout(resolve, 30))
+    }
+    for (const record of store.records.values()) {
+      await Promise.allSettled([record.runtime.applyChain, record.runtime.batchPromise, record.saveChain])
+    }
+    await closed
+  })()
 
   const triggerShutdown = () => {
     if (shuttingDown) return
-    shuttingDown = true
-    void closeServer().then(() => {
-      options.onShutdown?.()
-    })
+    void closeServer().then(() => options.onShutdown?.())
   }
 
   const scheduleIdleShutdown = (delayMs: number) => {
@@ -243,7 +278,12 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
   }
 
   const server = http.createServer(async (req, res) => {
+    let tracked = false
     try {
+      if (shuttingDown) {
+        res.writeHead(503).end()
+        return
+      }
       if (!allowedHost(req.headers.host, actualPort)) {
         res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ ok: false, error: 'Forbidden host header' }))
@@ -252,10 +292,14 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       const method = (req.method ?? 'GET').toUpperCase()
       const parsedUrl = new URL(req.url ?? '/', `http://${host}:${actualPort}`)
       const pathname = parsedUrl.pathname
+      if ((method === 'POST' && pathname !== '/api/dsh-git-bugfix/shutdown') || pathname === '/api/dsh-git-bugfix/state') {
+        tracked = true
+        requestsInProgress++
+      }
       const cookies = parseCookies(req.headers.cookie)
       const queryToken = parsedUrl.searchParams.get('token') ?? ''
       const headerToken = typeof req.headers['x-bugfix-token'] === 'string' ? req.headers['x-bugfix-token'] : ''
-      const cookieToken = cookies[COOKIE_NAME] ?? ''
+      const cookieToken = cookies[`bf_token_${actualPort}`] ?? ''
       const hasQueryToken = tokenMatches(queryToken, token)
       const hasHeaderToken = tokenMatches(headerToken, token)
       const hasCookieToken = tokenMatches(cookieToken, token)
@@ -270,7 +314,7 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
         if (hasQueryToken) {
           res.writeHead(302, {
             location: '/',
-            'set-cookie': `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`,
+            'set-cookie': `bf_token_${actualPort}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`,
             'cache-control': 'no-store',
           })
           res.end()
@@ -336,8 +380,11 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       }
 
       if (method === 'POST' && pathname === '/api/dsh-git-bugfix/shutdown') {
-        const raw = await readNodeBody(req)
-        const body = raw.length > 0 ? JSON.parse(raw.toString('utf8')) : {}
+        const body = await readJson(req)
+        if (shuttingDown) {
+          res.writeHead(503).end()
+          return
+        }
         if (hasAnyActiveWork() && body?.force !== true) {
           await sendWebResponse(res, jsonResponse({
             ok: false,
@@ -347,8 +394,15 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
           }))
           return
         }
+        shuttingDown = true
+        const finishShutdown = () => {
+          res.off('close', finishShutdown)
+          res.off('finish', finishShutdown)
+          void closeServer().then(() => options.onShutdown?.())
+        }
+        res.once('finish', finishShutdown)
+        res.once('close', finishShutdown)
         await sendWebResponse(res, jsonResponse({ ok: true, shuttingDown: true }))
-        setTimeout(() => triggerShutdown(), 120).unref?.()
         return
       }
 
@@ -372,7 +426,7 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
 
       if (method === 'GET' && pathname === '/api/dsh-git-bugfix/workspaces') {
         const list = await workspaces.list()
-        await sendWebResponse(res, jsonResponse({ ok: true, workspaces: list }))
+        await sendWebResponse(res, jsonResponse({ ok: true, workspaces: list, initialRoot, invalidStartup, allowAutoApprove }))
         return
       }
 
@@ -384,18 +438,16 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       }
 
       if (method === 'POST' && pathname === '/api/dsh-git-bugfix/workspaces/add') {
-        const raw = await readNodeBody(req)
-        const body = raw.length > 0 ? JSON.parse(raw.toString('utf8')) : {}
+        const body = await readJson(req)
         const added = await workspaces.add(typeof body?.path === 'string' ? body.path : '')
         await sendWebResponse(res, jsonResponse({ ok: true, ...added }))
         return
       }
 
       if (method === 'POST' && pathname === '/api/dsh-git-bugfix/workspaces/remove') {
-        const raw = await readNodeBody(req)
-        const body = raw.length > 0 ? JSON.parse(raw.toString('utf8')) : {}
+        const body = await readJson(req)
         const list = await workspaces.remove(typeof body?.root === 'string' ? body.root : '')
-        await sendWebResponse(res, jsonResponse({ ok: true, workspaces: list }))
+        await sendWebResponse(res, jsonResponse({ ok: true, workspaces: list, initialRoot, invalidStartup, allowAutoApprove }))
         return
       }
 
@@ -420,7 +472,7 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
       await sendWebResponse(res, webResponse)
     } catch (error) {
       if (error instanceof FixerError) {
-        await sendWebResponse(res, jsonResponse({ ok: false, code: error.code, error: error.message }, 400))
+        await sendWebResponse(res, jsonResponse({ ok: false, code: error.code, error: error.message }, error.code === 'body-too-large' ? 413 : 400))
         return
       }
       await sendWebResponse(res, jsonResponse({
@@ -428,6 +480,8 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
         code: 'internal',
         error: error instanceof Error ? error.message : String(error),
       }, 500))
+    } finally {
+      if (tracked) requestsInProgress--
     }
   })
 
@@ -447,9 +501,6 @@ export async function createStandaloneServer(options: StandaloneServerOptions = 
     port: actualPort,
     token,
     url,
-    close: async () => {
-      shuttingDown = true
-      await closeServer()
-    },
+    close: closeServer,
   }
 }

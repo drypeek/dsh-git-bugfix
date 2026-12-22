@@ -45,7 +45,8 @@
     "test": "npm run build && node scripts/run-tests.mjs",
     "verify:package": "node scripts/verify-package.mjs",
     "prepack": "npm run build && npm run check",
-    "prepublishOnly": "npm run build && npm run check"
+    "prepublishOnly": "npm run build && npm run check",
+    "test:web": "node --test test/web-browser.mjs"
   },
   "exports": {
     ".": "./dist/index.js",
@@ -84,6 +85,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "playwright-core": "1.62.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2"

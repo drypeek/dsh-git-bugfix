@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import os from 'node:os'
 import path from 'node:path'
 import { FixerError } from '../lib/errors.js'
+import { withFileLock } from '../lib/file-lock.js'
 import { resolveRepo } from '../lib/git.js'
 
 export interface WorkspaceEntry {
@@ -26,11 +27,32 @@ function defaultRegistryPath(): string {
 async function readEntries(registryPath: string): Promise<WorkspaceEntry[]> {
   try {
     const raw = await readFile(registryPath, 'utf8')
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed?.workspaces)) return []
-    return parsed.workspaces.filter((item: any) => item && typeof item.root === 'string' && item.root.trim() !== '')
-  } catch {
-    return []
+    let parsed: any
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new FixerError('workspace-registry-corrupt', `工作区注册表 JSON 格式损坏：${registryPath}`)
+    }
+    if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.workspaces)) {
+      throw new FixerError('workspace-registry-corrupt', `工作区注册表格式无效：${registryPath}`)
+    }
+    const entries: WorkspaceEntry[] = []
+    for (const item of parsed.workspaces) {
+      if (item === null || typeof item !== 'object' || typeof item.root !== 'string' || item.root.trim() === '') {
+        throw new FixerError('workspace-registry-corrupt', `工作区注册表包含无效条目：${registryPath}`)
+      }
+      entries.push({
+        root: item.root,
+        name: typeof item.name === 'string' && item.name !== '' ? item.name : path.basename(item.root),
+        branch: typeof item.branch === 'string' ? item.branch : '',
+        addedAt: Number.isFinite(item.addedAt) ? Number(item.addedAt) : 0,
+      })
+    }
+    return entries
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+    if (error instanceof FixerError) throw error
+    throw new FixerError('workspace-registry-read-failed', `无法读取工作区注册表：${registryPath}`)
   }
 }
 
@@ -47,6 +69,32 @@ async function writeEntries(registryPath: string, entries: WorkspaceEntry[]): Pr
   }
 }
 
+function registryLockPath(registryPath: string): string {
+  return `${registryPath}.lock`
+}
+
+function workspaceKey(inputPath: string): string {
+  const resolved = path.resolve(inputPath)
+  // Windows paths are case-insensitive. POSIX paths are case-sensitive, so do
+  // not fold their case and accidentally merge two distinct repositories.
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+async function hydrateEntries(entries: WorkspaceEntry[]): Promise<WorkspaceEntry[]> {
+  return Promise.all(entries.map(async entry => {
+    if (!existsSync(entry.root)) {
+      return { ...entry, branch: '' }
+    }
+    try {
+      const info = await resolveRepo(entry.root)
+      if (!info) return { ...entry, branch: '' }
+      return { ...entry, root: info.root, name: path.basename(info.root), branch: info.branch }
+    } catch {
+      return { ...entry, branch: '' }
+    }
+  }))
+}
+
 export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
   let writeChain: Promise<unknown> = Promise.resolve()
   const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -57,18 +105,7 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
 
   const list = async (): Promise<WorkspaceEntry[]> => {
     const entries = await readEntries(registryPath)
-    return Promise.all(entries.map(async entry => {
-      if (!existsSync(entry.root)) {
-        return { ...entry, branch: '' }
-      }
-      try {
-        const info = await resolveRepo(entry.root)
-        if (!info) return { ...entry, branch: '' }
-        return { ...entry, root: info.root, name: path.basename(info.root), branch: info.branch }
-      } catch {
-        return { ...entry, branch: '' }
-      }
-    }))
+    return hydrateEntries(entries)
   }
 
   const browse = async (inputPath = ''): Promise<{ current: string; parent: string; canGoUp: boolean; entries: DirectoryEntry[] }> => {
@@ -135,20 +172,24 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
           throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
         }
         if (!info) throw new FixerError('not-git-repo', `不是有效的 Git 仓库：${resolved}`)
-        const entries = await readEntries(registryPath)
-        const norm = path.resolve(info.root).toLowerCase()
-        const existing = entries.find(item => path.resolve(item.root).toLowerCase() === norm)
-        const workspace: WorkspaceEntry = {
-          root: info.root,
-          name: path.basename(info.root),
-          branch: info.branch,
-          addedAt: existing?.addedAt ?? Date.now(),
-        }
-        const next = existing
-          ? entries.map(item => (path.resolve(item.root).toLowerCase() === norm ? workspace : item))
-          : [...entries, workspace]
-        await writeEntries(registryPath, next)
-        return { workspace, workspaces: await list() }
+        const lockPath = registryLockPath(registryPath)
+        await mkdir(path.dirname(lockPath), { recursive: true })
+        return withFileLock(lockPath, async () => {
+          const entries = await readEntries(registryPath)
+          const norm = workspaceKey(info.root)
+          const existing = entries.find(item => workspaceKey(item.root) === norm)
+          const workspace: WorkspaceEntry = {
+            root: info.root,
+            name: path.basename(info.root),
+            branch: info.branch,
+            addedAt: existing?.addedAt ?? Date.now(),
+          }
+          const next = existing
+            ? entries.map(item => (workspaceKey(item.root) === norm ? workspace : item))
+            : [...entries, workspace]
+          await writeEntries(registryPath, next)
+          return { workspace, workspaces: await hydrateEntries(next) }
+        })
       })
     },
 
@@ -156,11 +197,15 @@ export function createWorkspaceStore(registryPath = defaultRegistryPath()) {
       return runSerialized(async () => {
         const trimmed = typeof root === 'string' ? root.trim() : ''
         if (trimmed === '') return list()
-        const norm = path.resolve(trimmed).toLowerCase()
-        const entries = await readEntries(registryPath)
-        const next = entries.filter(item => path.resolve(item.root).toLowerCase() !== norm)
-        await writeEntries(registryPath, next)
-        return list()
+        const lockPath = registryLockPath(registryPath)
+        await mkdir(path.dirname(lockPath), { recursive: true })
+        return withFileLock(lockPath, async () => {
+          const norm = workspaceKey(trimmed)
+          const entries = await readEntries(registryPath)
+          const next = entries.filter(item => workspaceKey(item.root) !== norm)
+          await writeEntries(registryPath, next)
+          return hydrateEntries(next)
+        })
       })
     },
 

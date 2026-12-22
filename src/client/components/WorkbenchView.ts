@@ -26,8 +26,10 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
     const [cancellingAi, setCancellingAi] = useState(false)
     const [resetIntegrationConfirm, setResetIntegrationConfirm] = useState(false)
     const [integrateCleanupConfirm, setIntegrateCleanupConfirm] = useState(false)
+    const [briefRefreshConfirm, setBriefRefreshConfirm] = useState(false)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const previousBatchRunning = useRef<boolean | null>(null)
+    const standalone = ctx.standalone === true
 
     const data = snap.data
     const settings = data?.settings ?? {
@@ -96,9 +98,21 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
     const settingsVisible = ready === false || settingsOpen
     const openSettings = () => { setSettingsOpen(value => !value) }
     const saveSettings = useCallback(async (next: Record<string, unknown>) => {
-      const response = await call(API.settings, next, t('notice.settingsSaved'))
+      const payload = { ...next }
+      delete payload.subagentProvider
+      const response = await call(API.settings, payload, t('notice.settingsSaved'))
       if (response !== undefined) setSettingsOpen(false)
     }, [call, t])
+
+    const onRefreshBrief = useCallback(() => {
+      if (bugs.length === 0) return
+      if (standalone && !briefRefreshConfirm) {
+        setBriefRefreshConfirm(true)
+        return
+      }
+      setBriefRefreshConfirm(false)
+      void call(API.briefRefresh, {}, t('notice.briefRefreshed'))
+    }, [bugs.length, briefRefreshConfirm, call, standalone, t])
 
     const onStartBatch = useCallback(() => {
       if (!data || !ready) return
@@ -320,6 +334,7 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
       setIntegrateCleanupConfirm(false)
       setResetIntegrationConfirm(false)
       setClearConfirm(false)
+      setBriefRefreshConfirm(false)
     }, [sessionId, cwd, integration?.branch, cleanupBeforeIntegrate, canIntegrate])
 
     const onIntegrate = useCallback(async () => {
@@ -355,7 +370,7 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
         h('div', { className: 'bf-row bf-row--tight' },
           h('span', { className: 'bf-title' }, t('page.title')),
           repo !== undefined && h('code', { className: 'bf-code', title: repo.root }, repo.detached ? t('repo.detached') : `${repo.branch} @ ${repo.headShort}`),
-          settings?.subagentProvider && settings.subagentProvider !== 'spawn'
+          !standalone && settings?.subagentProvider && settings.subagentProvider !== 'spawn'
             ? h('span', { className: 'bf-muted' },
                 ` · ${t('settings.subagentProvider')} `,
                 h('code', { className: 'bf-code', title: t('settings.subagentProviderHint') }, settings.subagentProvider),
@@ -433,14 +448,15 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
         onSave: saveSettings,
         onCancel: ready ? () => setSettingsOpen(false) : undefined,
         onRescan: () => { void call(API.rescan, {}, t('notice.rescanned')) },
-        onRefreshBrief: () => {
-          if (bugs.length === 0) return
-          void call(API.briefRefresh, {}, t('notice.briefRefreshed'))
-        },
+        onRefreshBrief,
+        briefRefreshConfirm,
+        onConfirmBriefRefresh: onRefreshBrief,
+        onCancelBriefRefresh: () => setBriefRefreshConfirm(false),
         onCreateShortcut: () => {
           void call(API.shortcut, {}, t('notice.shortcutCreated'))
         },
         incomplete: ready === false,
+        standalone,
       }),
       textImportOpen && data !== null && h(TextImportPanel, {
         t,

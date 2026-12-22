@@ -8,6 +8,8 @@ export interface ClipboardImage {
 }
 
 export interface ClientPluginContext {
+  /** True when the view is running in the standalone local Web workbench. */
+  standalone?: boolean
   locale: {
     bind(ns: string): TranslateFn
     register(ns: string, entries: Record<string, Record<string, string>>): () => void

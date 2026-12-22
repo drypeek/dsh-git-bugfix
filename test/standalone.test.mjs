@@ -19,24 +19,40 @@ test('buildCliInvocation configures opencode, codex, agy, and claude CLIs', () =
   assert.equal(opencode.command, 'opencode')
   assert.ok(opencode.args.includes('run'))
   assert.ok(opencode.args.includes('json'))
+  assert.ok(!opencode.args.includes('--auto'))
   assert.equal(opencode.stdinText, 'fix bug')
 
   const codex = buildCliInvocation('codex', { prompt: 'fix bug' })
   assert.equal(codex.command, 'codex')
   assert.ok(codex.args.includes('exec'))
-  assert.ok(codex.args.includes('--approve-for-me'))
+  assert.ok(codex.args.includes('--sandbox'))
+  assert.ok(codex.args.includes('workspace-write'))
+  assert.ok(codex.args.includes('--ask-for-approval'))
+  assert.ok(codex.args.includes('never'))
+  assert.ok(!codex.args.includes('--approve-for-me'))
   assert.equal(codex.stdinText, 'fix bug')
 
   const agy = buildCliInvocation('agy', { prompt: 'fix bug' })
   assert.equal(agy.command, 'agy')
-  assert.ok(agy.args.includes('-p'))
-  assert.ok(agy.args.includes('stream-json'))
-  assert.equal(agy.stdinText, 'fix bug')
+  assert.ok(agy.args.includes('--input-format'))
+  assert.equal(agy.args.filter(arg => arg === 'stream-json').length, 2)
+  assert.ok(agy.args.includes('--mode'))
+  assert.ok(agy.args.includes('default'))
+  assert.deepEqual(JSON.parse(agy.stdinText), { event: 'user', message: { content: 'fix bug' } })
 
   const claude = buildCliInvocation('claude', { prompt: 'fix bug' })
   assert.equal(claude.command, 'claude')
   assert.ok(claude.args.includes('stream-json'))
+  assert.ok(claude.args.includes('acceptEdits'))
+  assert.ok(!claude.args.includes('bypassPermissions'))
   assert.equal(claude.stdinText, 'fix bug')
+
+  const auto = buildCliInvocation('codex', { prompt: 'fix bug', allowAutoApprove: true })
+  assert.ok(auto.args.includes('--approve-for-me'))
+  assert.ok(!auto.args.includes('--ask-for-approval'))
+  assert.ok(buildCliInvocation('opencode', { prompt: 'fix bug', allowAutoApprove: true }).args.includes('--auto'))
+  assert.ok(buildCliInvocation('claude', { prompt: 'fix bug', allowAutoApprove: true }).args.includes('bypassPermissions'))
+  assert.ok(buildCliInvocation('agy', { prompt: 'fix bug', allowAutoApprove: true }).args.includes('auto'))
 
   const opencodeModel = buildCliInvocation('opencode', { prompt: 'fix bug', model: 'deepseek/deepseek-v4-pro' })
   assert.deepEqual(opencodeModel.args.slice(-2), ['-m', 'deepseek/deepseek-v4-pro'])
@@ -67,9 +83,9 @@ test('parseOpenCodeModels, parseAgyModels, and extractOpenCodeError handle real 
 
   const agyModels = parseAgyModels([
     'Fetching available models...',
-    'gemini-4-neon-high\tGemini Neon (High)',
+    'gemini-4-neon-high           Gemini Neon (High)',
     'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)',
-    'gemini-4-neon-high\tDuplicate',
+    'gemini-4-neon-high           Duplicate',
   ].join('\n'))
   assert.deepEqual(agyModels, [
     { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' },
@@ -157,7 +173,7 @@ test('standalone server enforces token auth, redirects to clean URL, blocks cros
     assert.equal(loginRes.status, 302)
     assert.equal(loginRes.headers.get('location'), '/')
     const setCookie = loginRes.headers.get('set-cookie') ?? ''
-    assert.match(setCookie, /bf_token=/)
+    assert.match(setCookie, /bf_token_\d+=/)
     const cookie = setCookie.split(';')[0]
 
     // Malformed unrelated cookie on localhost must not cause HTTP 500.

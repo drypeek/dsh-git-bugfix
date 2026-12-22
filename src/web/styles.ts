@@ -454,6 +454,30 @@ html, body, #root {
   background: #fef2f2;
   border: 1px solid #fecaca;
 }
+.sw-execution-note {
+  margin: 0 0 12px;
+  padding: 9px 10px;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sw-execution-note-title {
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.sw-execution-note-line + .sw-execution-note-line {
+  margin-top: 3px;
+}
+.sw-startup-error {
+  margin: 8px 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #fef2f2;
+}
 .sw-stopped {
   height: 100vh;
   width: 100vw;

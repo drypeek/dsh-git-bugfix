@@ -1,3 +1,4 @@
+import { checkedCliModel, isCliEngineId } from './cli-agents/adapters.js'
 import { Fixer, FixerError } from './fixer.js'
 import { createDesktopShortcut } from './shortcut.js'
 import type { CordisLogger, RequestFacts } from './types.js'
@@ -27,7 +28,7 @@ export function requestFacts(params: URLSearchParams, body: Record<string, unkno
   return { sessionId, cwd }
 }
 
-export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEntry[] {
+export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger, mode: 'desktop' | 'web' = 'web'): RouteEntry[] {
   const routes: RouteEntry[] = []
 
   const route = (
@@ -73,10 +74,14 @@ export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEnt
           }
           const facts = requestFacts(params, body)
           const value = await handler({ request, params, body, bytes, facts })
+          if (mode === 'desktop' && value && typeof value === 'object' && 'state' in value) {
+            const state = value.state as { settings?: Record<string, unknown> } | null
+            if (state?.settings) state.settings = { ...state.settings, subagentProvider: 'spawn', subagentModel: '', subagentModels: {} }
+          }
           return jsonResponse(value)
         } catch (error) {
           if (error instanceof FixerError) {
-            return jsonResponse({ ok: false, code: error.code, error: error.message }, 400)
+            return jsonResponse({ ok: false, code: error.code, error: error.message }, error.code === 'state-stale' || error.code === 'repository-busy' ? 409 : 400)
           }
           logger?.warn?.(`[dsh-git-bugfix] 请求失败：${String(error)}`)
           return jsonResponse({
@@ -225,9 +230,18 @@ export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEnt
     return { ok: true, state: await fixer.retry(facts, key) }
   })
 
-  route('/api/dsh-git-bugfix/settings', 'POST', 'json', async ({ facts, body }) => ({
-    ok: true,
-    state: await fixer.updateSettings(facts, {
+  route('/api/dsh-git-bugfix/settings', 'POST', 'json', async ({ facts, body }) => {
+    if (mode === 'web') {
+      if (body?.subagentProvider !== undefined && body.subagentProvider !== 'spawn' && !isCliEngineId(body.subagentProvider)) {
+        throw new FixerError('invalid-engine', '无效的 AI 引擎')
+      }
+      try {
+        checkedCliModel(body?.subagentModel)
+      } catch (error) {
+        throw new FixerError('invalid-model', error instanceof Error ? error.message : String(error))
+      }
+    }
+    const state = await fixer.updateSettings(facts, {
       parallel: body?.parallel,
       verify: body?.verify,
       skillPath: body?.skillPath,
@@ -235,10 +249,10 @@ export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEnt
       commitTemplate: body?.commitTemplate,
       autoApply: body?.autoApply,
       diagnoseMode: body?.diagnoseMode,
-      subagentProvider: body?.subagentProvider,
-      subagentModel: body?.subagentModel,
-    }),
-  }))
+      ...(mode === 'web' ? { subagentProvider: body?.subagentProvider, subagentModel: body?.subagentModel } : {}),
+    })
+    return { ok: true, state }
+  })
 
   route('/api/dsh-git-bugfix/rescan', 'POST', 'json', async ({ facts }) => ({ ok: true, state: await fixer.rescan(facts) }))
 
@@ -289,7 +303,7 @@ export function createFixerRoutes(fixer: Fixer, logger?: CordisLogger): RouteEnt
         })
       } catch (error) {
         if (error instanceof FixerError) {
-          return jsonResponse({ ok: false, code: error.code, error: error.message }, 400)
+          return jsonResponse({ ok: false, code: error.code, error: error.message }, error.code === 'state-stale' || error.code === 'repository-busy' ? 409 : 400)
         }
         return jsonResponse({ ok: false, code: 'internal', error: error instanceof Error ? error.message : String(error) }, 500)
       }

@@ -162,6 +162,7 @@ export interface BatchState {
 export interface ActiveRunEntry {
   controller: AbortController
   activation?: SubagentActivation
+  finalizing?: boolean
   nextGuidance: string
   key: string
   startedAt: number

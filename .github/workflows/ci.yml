@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, dev, refactor/typescript]
+    branches: [main, dev, refactor/typescript, feat/standalone-web]
   pull_request:
-    branches: [main, dev, refactor/typescript]
+    branches: [main, dev, refactor/typescript, feat/standalone-web]
 
 jobs:
   verify:
@@ -33,6 +33,10 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Browser smoke test
+        if: runner.os == 'Linux'
+        run: npm run test:web
 
       - name: Verify packed install
         run: npm run verify:package

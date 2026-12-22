@@ -5,7 +5,15 @@ import { BRIEF_SCHEMA, type FixerHost, withTimeout } from './runtime.js'
 
 export const SUBAGENT_PROVIDER: SubagentProvider = 'spawn'
 
-export function resolveSubagentProvider(record: any): SubagentProvider {
+// The desktop host uses its own provider even when the same repository
+// was last opened by a standalone CLI. Keep Web preferences on disk.
+const desktopContexts = new WeakSet<CordisContext>()
+export function useDesktopProvider(ctx: CordisContext): void {
+  desktopContexts.add(ctx)
+}
+
+export function resolveSubagentProvider(record: any, ctx?: CordisContext): SubagentProvider {
+  if (ctx && desktopContexts.has(ctx)) return SUBAGENT_PROVIDER
   return normalizeSubagentProvider(record?.settings?.subagentProvider)
 }
 
@@ -367,7 +375,7 @@ export async function ensureRepoBrief(
     force?: boolean
   },
 ): Promise<string | null> {
-  if (!force && host.autoBrief === false) return null
+  if (!force && host.autoBrief === false) return record.repoBrief?.text || null
   if (!force && record.repoBrief !== null && typeof record.repoBrief.text === 'string' && record.repoBrief.text !== '') {
     return record.repoBrief.text
   }
@@ -399,7 +407,7 @@ export async function ensureRepoBrief(
     } catch {
       return null
     }
-    const provider = resolveSubagentProvider(record)
+    const provider = resolveSubagentProvider(record, host.ctx)
     const caps = providerCapabilities(host.ctx, provider)
     const model = caps.agentOptions ? parentModel(host.ctx, parent) : undefined
     const briefPrompt = [

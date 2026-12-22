@@ -18,6 +18,25 @@ export function normalizeCliModel(model: unknown): string {
   return model.replace(/[\r\n]+/g, '').trim().slice(0, 200)
 }
 
+/**
+ * Validate a model id before it is passed to child_process.spawn().
+ *
+ * Saved settings are normalized for display and migration, but a value that
+ * reaches a process argument must be rejected when it contains control bytes
+ * or exceeds the provider-independent limit. In particular, Node throws
+ * synchronously for NUL bytes instead of emitting a child `error` event.
+ */
+export function checkedCliModel(model: unknown): string {
+  if (model === undefined || model === null) return ''
+  if (typeof model !== 'string') throw new Error('模型标识必须是字符串')
+  if (/[\u0000-\u001f\u007f]/.test(model)) throw new Error('模型标识包含非法控制字符')
+  const value = model.trim()
+  if (value === '') return ''
+  if (value.length > 200) throw new Error('模型标识过长（最多 200 个字符）')
+  if (/^-|[&|<>^%!"`]/.test(value)) throw new Error('模型标识包含不支持的字符')
+  return value
+}
+
 export const CLI_ENGINES: ReadonlyArray<{ id: CliEngineId; label: string; command: string }> = [
   { id: 'opencode', label: 'OpenCode CLI', command: 'opencode' },
   { id: 'codex', label: 'Codex CLI', command: 'codex' },
@@ -42,33 +61,64 @@ export async function detectCliEngines(): Promise<CliEngineInfo[]> {
   }))
 }
 
-export function buildCliInvocation(engine: CliEngineId, { prompt, model }: { cwd?: string; prompt: string; model?: string }): CliInvocation {
-  const m = normalizeCliModel(model)
+export function buildCliInvocation(engine: CliEngineId, {
+  prompt,
+  model,
+  allowAutoApprove = false,
+}: { cwd?: string; prompt: string; model?: string; allowAutoApprove?: boolean }): CliInvocation {
+  const m = checkedCliModel(model)
   if (engine === 'opencode') {
     return {
       command: 'opencode',
-      args: ['run', '--format', 'json', '--auto', ...(m ? ['-m', m] : [])],
+      args: ['run', '--format', 'json', ...(allowAutoApprove ? ['--auto'] : []), ...(m ? ['-m', m] : [])],
       stdinText: prompt,
     }
   }
   if (engine === 'claude') {
     return {
       command: 'claude',
-      args: ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions', ...(m ? ['--model', m] : [])],
+      args: [
+        '-p',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--permission-mode',
+        allowAutoApprove ? 'bypassPermissions' : 'acceptEdits',
+        ...(m ? ['--model', m] : []),
+      ],
       stdinText: prompt,
     }
   }
   if (engine === 'codex') {
     return {
       command: 'codex',
-      args: ['exec', '--json', '--approve-for-me', ...(m ? ['-m', m] : []), '-'],
+      args: [
+        ...(allowAutoApprove ? ['--approve-for-me'] : ['--sandbox', 'workspace-write', '--ask-for-approval', 'never']),
+        'exec',
+        '--json',
+        ...(m ? ['-m', m] : []),
+        '-',
+      ],
       stdinText: prompt,
     }
   }
+
+  // Agy's stdin protocol is NDJSON. `-p` expects an argv prompt and is not a
+  // stdin mode, so passing raw text while retaining `-p` silently drops the
+  // prompt on current Antigravity releases.
+  const agyInput = `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`
   return {
     command: 'agy',
-    args: ['-p', '--output-format', 'stream-json', '--mode', 'auto', ...(m ? ['--model', m] : [])],
-    stdinText: prompt,
+    args: [
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--mode',
+      allowAutoApprove ? 'auto' : 'default',
+      ...(m ? ['--model', m] : []),
+    ],
+    stdinText: agyInput,
   }
 }
 
@@ -89,10 +139,18 @@ export function parseAgyModels(stdout: string): CliModelOption[] {
   const result: CliModelOption[] = []
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim()
-    if (line === '' || !line.includes('\t')) continue
+    if (line === '') continue
     const tabIdx = line.indexOf('\t')
-    const id = line.slice(0, tabIdx).trim()
-    const label = line.slice(tabIdx + 1).trim()
+    const tabParts = tabIdx >= 0
+      ? [line.slice(0, tabIdx).trim(), line.slice(tabIdx + 1).trim()]
+      : (() => {
+          // Current `agy models` prints columns separated by padding spaces.
+          // Keep tab support for older builds and test fixtures.
+          const match = line.match(/^(\S+)\s{2,}(.+?)\s*$/)
+          return match ? [match[1].trim(), match[2].trim()] : ['', '']
+        })()
+    const id = tabParts[0]
+    const label = tabParts[1]
     if (id === '' || seen.has(id)) continue
     seen.add(id)
     result.push({ id, label: label || id })
@@ -120,10 +178,97 @@ export function extractOpenCodeError(stdout: string): string {
           ? ev.error.message.trim()
           : (typeof ev.message === 'string' ? ev.message.trim() : ''))
     const ref = typeof ev.error?.data?.ref === 'string' ? ev.error.data.ref.trim() : ''
-    if (name === '' && message === '') continue
+    if (name === '' && message === '') return 'OpenCode CLI reported an error'
     const head = name !== '' && message !== '' ? `${name}: ${message}` : (message || name)
     return ref !== '' ? `${head} (ref: ${ref})` : head
   }
+  return ''
+}
+
+function parseJsonLines(stdout: string): any[] {
+  const result: any[] = []
+  for (const rawLine of stdout.trim().split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line.startsWith('{') || !line.endsWith('}')) continue
+    try {
+      result.push(JSON.parse(line))
+    } catch {
+      // Ignore non-JSON log lines.
+    }
+  }
+  return result
+}
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Return a terminal Agy failure, including failures reported in a 0 exit. */
+export function extractAgyError(stdout: string): string {
+  const events = parseJsonLines(stdout)
+  let sawAgyEvent = false
+  let sawResult = false
+  for (const event of events) {
+    if (typeof event?.event === 'string') sawAgyEvent = true
+    if (event?.event !== 'result') continue
+    sawResult = true
+    const result = isRecord(event.result) ? event.result : event
+    const status = typeof result.status === 'string' ? result.status.trim().toUpperCase() : ''
+    if (status === '' || status === 'SUCCESS') continue
+    const error = typeof result.error === 'string' ? result.error.trim() : ''
+    const response = typeof result.response === 'string' ? result.response.trim() : ''
+    return (error || response || `agy CLI ended with status ${status}`).slice(0, 1000)
+  }
+  if (sawAgyEvent && !sawResult) return 'agy CLI 输出缺少终态 result 事件'
+  return ''
+}
+
+function eventErrorText(event: any): string {
+  const candidates = [
+    event?.error?.message,
+    event?.error,
+    event?.message,
+    ...(Array.isArray(event?.errors) ? event.errors : []),
+  ]
+  return candidates.find((value: unknown): value is string => typeof value === 'string' && value.trim() !== '')?.trim() ?? ''
+}
+
+/** Return a terminal Codex failure, including `turn.failed` with exit code 0. */
+export function extractCodexError(stdout: string): string {
+  const events = parseJsonLines(stdout)
+  if (events.length === 0) return stdout.trim() === '' ? '' : 'codex CLI 输出不是有效 JSONL'
+  let sawTurn = false
+  let sawTerminal = false
+  for (const event of events) {
+    const type = typeof event?.type === 'string' ? event.type : ''
+    if (type === 'turn.started') { sawTurn = true; sawTerminal = false }
+    if (type === 'turn.completed') sawTerminal = true
+    if (type === 'turn.failed' || type === 'error') {
+      sawTerminal = true
+      return (eventErrorText(event) || `codex CLI emitted ${type}`).slice(0, 1000)
+    }
+  }
+  if (sawTurn && !sawTerminal) return 'codex CLI 输出缺少终态 turn.completed/turn.failed 事件'
+  return ''
+}
+
+/** Return a terminal Claude failure or a truncated stream diagnostic. */
+export function extractClaudeError(stdout: string): string {
+  const events = parseJsonLines(stdout)
+  if (events.length === 0) return stdout.trim() === '' ? '' : 'claude CLI 输出不是有效 JSONL'
+  let sawRunEvent = false
+  let sawResult = false
+  for (const event of events) {
+    if (event?.type === 'system' || event?.type === 'assistant' || event?.type === 'stream_event') sawRunEvent = true
+    if (event?.type !== 'result') continue
+    sawResult = true
+    const isError = event?.is_error === true || (typeof event?.subtype === 'string' && event.subtype !== '' && event.subtype !== 'success')
+    if (isError) {
+      const errors = Array.isArray(event.errors) ? event.errors.filter((item: unknown): item is string => typeof item === 'string' && item.trim() !== '').join('; ') : ''
+      return (eventErrorText(event) || errors || `claude CLI ended with ${String(event.subtype ?? 'error')}`).slice(0, 1000)
+    }
+  }
+  if (sawRunEvent && !sawResult) return 'claude CLI 输出缺少终态 result 事件'
   return ''
 }
 
@@ -207,17 +352,17 @@ export async function listCliModels(engine: CliEngineId, options: { refresh?: bo
   if (engine === 'opencode') {
     const defaultModel = await readJsonDefaultModel(path.join(os.homedir(), '.config', 'opencode', 'opencode.json'))
     const proc = await runCliCapture('opencode', ['models'], 8_000)
-    const models = parseOpenCodeModels(proc.stdout)
+    const models = proc.spawnError ? [] : parseOpenCodeModels(proc.stdout)
     const error = proc.notFound
       ? '未在 PATH 中检测到 opencode CLI'
-      : (proc.code !== 0 && models.length === 0 ? (proc.stderr.trim() || `opencode models exited with code ${proc.code}`).slice(0, 240) : undefined)
+      : proc.spawnError ?? (proc.code !== 0 && models.length === 0 ? (proc.stderr.trim() || `opencode models exited with code ${proc.code}`).slice(0, 240) : undefined)
     result = { engine, source: 'cli', defaultModel, models, ...(error ? { error } : {}) }
   } else if (engine === 'agy') {
     const proc = await runCliCapture('agy', ['models'], 12_000)
-    const models = parseAgyModels(proc.stdout)
+    const models = proc.spawnError ? [] : parseAgyModels(proc.stdout)
     const error = proc.notFound
       ? '未在 PATH 中检测到 agy CLI'
-      : (proc.code !== 0 && models.length === 0 ? (proc.stderr.trim() || `agy models exited with code ${proc.code}`).slice(0, 240) : undefined)
+      : proc.spawnError ?? (proc.code !== 0 && models.length === 0 ? (proc.stderr.trim() || `agy models exited with code ${proc.code}`).slice(0, 240) : undefined)
     result = { engine, source: 'cli', defaultModel: '', models, ...(error ? { error } : {}) }
   } else if (engine === 'claude') {
     const defaultModel = await readJsonDefaultModel(path.join(os.homedir(), '.claude', 'settings.json'))
@@ -248,17 +393,7 @@ function collectTextFromContent(content: unknown): string {
 export function parseCliOutput(engine: CliEngineId, stdout: string): string {
   const trimmed = stdout.trim()
   if (trimmed === '') return ''
-  const lines = trimmed.split(/\r?\n/)
-  const jsonLines: any[] = []
-  for (const line of lines) {
-    const s = line.trim()
-    if (!s.startsWith('{') || !s.endsWith('}')) continue
-    try {
-      jsonLines.push(JSON.parse(s))
-    } catch {
-      // Ignore non-JSON log lines.
-    }
-  }
+  const jsonLines = parseJsonLines(trimmed)
   if (jsonLines.length === 0) return trimmed
 
   if (engine === 'opencode') {
@@ -314,12 +449,22 @@ export function parseCliOutput(engine: CliEngineId, stdout: string): string {
   // Antigravity CLI (agy) stream-json
   for (let i = jsonLines.length - 1; i >= 0; i -= 1) {
     const ev = jsonLines[i]
+    if (ev?.event === 'result' && isRecord(ev.result)) {
+      if (typeof ev.result.response === 'string' && ev.result.response.trim() !== '') return ev.result.response.trim()
+    }
     if (typeof ev?.result === 'string' && ev.result.trim() !== '') return ev.result.trim()
     if (typeof ev?.response === 'string' && ev.response.trim() !== '') return ev.response.trim()
-    if (ev?.type === 'result' && typeof ev.text === 'string' && ev.text.trim() !== '') return ev.text.trim()
+    if ((ev?.event === 'result' || ev?.type === 'result') && typeof ev.text === 'string' && ev.text.trim() !== '') return ev.text.trim()
   }
   const streamedParts: string[] = []
   for (const ev of jsonLines) {
+    if (ev?.event === 'step_update' && isRecord(ev.step_update)) {
+      const step = ev.step_update
+      if (step.step_type === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta !== '') {
+        streamedParts.push(step.text_delta)
+      }
+      continue
+    }
     if (ev?.role === 'assistant' || (ev?.type === 'message' && ev?.role === 'assistant')) {
       const chunk = typeof ev.text === 'string' ? ev.text : collectTextFromContent(ev.content ?? ev.parts)
       if (chunk !== '') streamedParts.push(chunk)
@@ -332,15 +477,33 @@ export function parseCliOutput(engine: CliEngineId, stdout: string): string {
 }
 
 export async function runCliAgent(engine: CliEngineId, options: CliRunOptions): Promise<CliRunResult> {
-  const invocation = buildCliInvocation(engine, options)
-  const proc = await runCliProcess({
-    command: invocation.command,
-    args: invocation.args,
-    cwd: options.cwd,
-    stdinText: invocation.stdinText,
-    signal: options.signal,
-    timeoutMs: options.timeoutMs,
-  })
+  let invocation: CliInvocation
+  try {
+    invocation = buildCliInvocation(engine, options)
+  } catch (error) {
+    return {
+      text: '',
+      stopReason: 'error',
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+  let proc: Awaited<ReturnType<typeof runCliProcess>>
+  try {
+    proc = await runCliProcess({
+      command: invocation.command,
+      args: invocation.args,
+      cwd: options.cwd,
+      stdinText: invocation.stdinText,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
+    })
+  } catch (error) {
+    return {
+      text: '',
+      stopReason: 'error',
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
   if (proc.aborted) {
     return { text: '', stopReason: 'aborted', error: '用户已停止执行' }
   }
@@ -350,14 +513,35 @@ export async function runCliAgent(engine: CliEngineId, options: CliRunOptions): 
   if (proc.timedOut) {
     return { text: '', stopReason: 'error', error: `${engine} CLI 执行超时` }
   }
+  if (!proc.stdout.trim() && proc.code === 0) {
+    return { text: '', stopReason: 'error', error: `${engine} CLI 未返回结果` }
+  }
   const text = parseCliOutput(engine, proc.stdout)
   const openCodeErr = engine === 'opencode' ? extractOpenCodeError(proc.stdout) : ''
+  const agyErr = engine === 'agy' ? extractAgyError(proc.stdout) : ''
+  const codexErr = engine === 'codex' ? extractCodexError(proc.stdout) : ''
+  const claudeErr = engine === 'claude' ? extractClaudeError(proc.stdout) : ''
   if (proc.code !== 0) {
-    const errText = openCodeErr || proc.stderr.trim() || text || `${engine} CLI exited with code ${proc.code}`
-    return { text: openCodeErr && text === proc.stdout.trim() ? '' : text, stopReason: 'error', error: errText.slice(0, 1000) }
+    const streamErr = openCodeErr || agyErr || codexErr || claudeErr
+    const errText = streamErr || proc.stderr.trim() || text || `${engine} CLI exited with code ${proc.code}`
+    return { text: streamErr ? '' : text, stopReason: 'error', error: errText.slice(0, 1000) }
   }
-  if (engine === 'opencode' && openCodeErr !== '' && (text === '' || text === proc.stdout.trim())) {
-    return { text: '', stopReason: 'error', error: openCodeErr.slice(0, 1000) }
+  // A fatal provider event invalidates all earlier text, even if the CLI
+  // exits zero. Never let a prior structured `fixed` payload reach auto-merge
+  // after a terminal provider error.
+  const streamErr = openCodeErr || agyErr || codexErr || claudeErr
+  if (streamErr !== '') {
+    return { text: '', stopReason: 'error', error: streamErr.slice(0, 1000) }
+  }
+  const events = parseJsonLines(proc.stdout)
+  const terminal = events.at(-1)
+  const eventType = terminal?.type
+  const complete = engine === 'codex' ? eventType === 'turn.completed'
+    : engine === 'claude' ? eventType === 'result' && typeof terminal.result === 'string' && terminal.result.trim() !== ''
+    : engine === 'agy' ? terminal?.event === 'result' && terminal.result?.status === 'SUCCESS' && !!terminal.result?.response
+    : eventType === 'step_finish' && (!terminal.part?.reason || terminal.part.reason === 'stop')
+  if (!complete || !text || text === proc.stdout.trim() || !proc.stdout.trimEnd().endsWith('}')) {
+    return { text: '', stopReason: 'error', error: `${engine} CLI 输出不完整，未确认最终结果` }
   }
   return { text, stopReason: 'completed' }
 }

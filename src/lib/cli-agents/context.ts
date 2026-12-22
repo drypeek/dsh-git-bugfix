@@ -22,7 +22,12 @@ async function chooseEngine(requested: unknown): Promise<CliEngineId> {
   return first.id
 }
 
-export function createStandaloneContext({ logger }: { logger?: CordisLogger } = {}): CordisContext {
+export function createStandaloneContext({ logger, allowAutoApprove = false }: {
+  logger?: CordisLogger
+  allowAutoApprove?: boolean
+} = {}): CordisContext & { stopCli: () => Promise<void> } {
+  let closing = false
+  const pending = new Map<AbortController, Promise<unknown>>()
   const agents = {
     async get(sessionId: string) {
       return {
@@ -51,6 +56,8 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
       signal?: AbortSignal
     }) {
       const engine = await chooseEngine(spec.provider)
+      if (closing) throw new Error('服务正在关闭')
+      spec.signal?.throwIfAborted()
       const promptText = extractPromptText(spec.prompt)
       const controller = new AbortController()
       const onOuterAbort = () => controller.abort()
@@ -63,9 +70,9 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
         cwd: spec.cwd,
         prompt: promptText,
         model: spec.cliModel,
+        allowAutoApprove,
         signal: controller.signal,
       }).then(res => {
-        if (spec.signal) spec.signal.removeEventListener('abort', onOuterAbort)
         if (res.stopReason === 'aborted') {
           return {
             stopReason: 'aborted',
@@ -87,13 +94,22 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
           stopReason: 'completed',
           output: res.text ? [{ type: 'text', text: res.text }] : [],
         }
+      }).catch(error => ({
+        stopReason: 'error',
+        diagnostic: error instanceof Error ? error.message : String(error),
+        output: [],
+      })).finally(() => {
+        spec.signal?.removeEventListener('abort', onOuterAbort)
+        pending.delete(controller)
       })
+      pending.set(controller, result)
       return {
         id,
         childSessionId: '',
         result,
         async dispose() {
           controller.abort()
+          await result
         },
       }
     },
@@ -101,6 +117,11 @@ export function createStandaloneContext({ logger }: { logger?: CordisLogger } = 
 
   return {
     logger,
+    async stopCli() {
+      closing = true
+      for (const controller of pending.keys()) controller.abort()
+      await Promise.allSettled([...pending.values()])
+    },
     connection: { fetch: { register: () => () => {} } },
     effect: fn => { fn() },
     get: ((name: string) => {

@@ -55,6 +55,7 @@ git-bugfix
 
 Useful flags:
 
+- `git-bugfix --allow-auto-approve` opts into provider-specific automatic approval for trusted projects only.
 - `git-bugfix --app`: opens in a standalone Edge/Chrome app window on Windows;
 - `git-bugfix shortcut`: creates a Windows Desktop shortcut for `--app` mode;
 - `git-bugfix --cwd <repo>`: adds and selects that Git repo on startup;
@@ -63,6 +64,12 @@ Useful flags:
 - `git-bugfix -f` / `--foreground`: keeps the server attached to your terminal.
 
 By default, the CLI returns immediately so you can close the terminal. The server binds only to `127.0.0.1` with a per-launch token, stops automatically **15 seconds** after all workbench tabs close (waiting if a fix is still running), and also provides a **Quit Server** button in the sidebar. Saved repositories live in `~/.dsh-git-bugfix/workspaces.json`.
+
+#### Permissions and project data
+
+Web starts with restricted CLI arguments. Your CLI configuration still determines which files and commands the agent can access. The selected model service may receive defect descriptions, code or screenshots. Check those settings before using a repository. Git worktrees separate checkouts. They do not sandbox external processes or extend the plugin's Git restrictions to the CLI.
+
+Normal fixes run in dedicated worktrees. Web skips automatic project briefs by default. A manual brief runs in the original repository, and AI conflict resolution runs in the merge directory. Wait for active operations to finish before restarting. Refresh after a concurrent edit conflict. Keep the login URL private.
 
 ### Option 2: DeepSeek Harness (DSH) Plugin
 
@@ -136,6 +143,7 @@ Limits: import payload max 32 MiB; XLSX decompression max 16 MiB per entry and 6
 npm run build
 npm run check
 npm test
+npm run test:web  # Requires Edge on Windows or Chrome on other systems
 npm run verify:package
 ```
 
