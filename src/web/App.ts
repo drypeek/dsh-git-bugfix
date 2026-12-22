@@ -107,7 +107,6 @@ export function App() {
   }, [])
 
   const webCtx: ClientPluginContext = useMemo(() => ({
-    standalone: true,
     locale: {
       bind: () => t,
       register: () => () => {},
@@ -128,7 +127,7 @@ export function App() {
     },
   }), [t])
 
-  const Workbench = useMemo(() => createView(t, webCtx), [t, webCtx])
+  const Workbench = useMemo(() => createView(t, webCtx, { standalone: true }), [t, webCtx])
   const DiffPane = useMemo(() => createDiffView(t), [t])
 
   const loadWorkspaces = useCallback(async () => {

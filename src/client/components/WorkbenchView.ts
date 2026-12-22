@@ -9,7 +9,8 @@ import { Button, EmptyState } from './primitives.js'
 import { SettingsPanel } from './SettingsPanel.js'
 import { TextImportPanel } from './TextImportPanel.js'
 
-export function createView(t: TranslateFn, ctx: ClientPluginContext) {
+export function createView(t: TranslateFn, ctx: ClientPluginContext, options: { standalone?: boolean } = {}) {
+  const standalone = options.standalone === true
   return function BugFixView({ sessionId, useSessions }: {
     sessionId: string
     useSessions: (selector: (sessions: { byId: Record<string, { cwd?: string }> }) => string | undefined) => string | undefined
@@ -29,7 +30,6 @@ export function createView(t: TranslateFn, ctx: ClientPluginContext) {
     const [briefRefreshConfirm, setBriefRefreshConfirm] = useState(false)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
     const previousBatchRunning = useRef<boolean | null>(null)
-    const standalone = ctx.standalone === true
 
     const data = snap.data
     const settings = data?.settings ?? {
