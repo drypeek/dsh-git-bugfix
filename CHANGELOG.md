@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- **DSH 0.4.0 Compatibility**: Widen `engines.dsh` from `>=0.2.2-rc.5 <0.4.0-0` to `>=0.2.2-rc.5 <0.5.0-0` so DeepSeek Harness `0.4.0-rc.1` and `0.4.x` can install and load the plugin (verified against DSH 0.4.0 `connection`, `subagents`, `slots`, and `sidebarRight` APIs).
+
 ## 0.6.1
 
 - 修复在 DSH 桌面端点击「创建独立工作台桌面快捷方式」时，快捷方式目标指向 DSH Electron 主程序而非独立 Web 服务的问题（优先解析本机 `node.exe`，无全局 Node 时通过 `ELECTRON_RUN_AS_NODE=1` 兜底，并设置独立 Web 图标）。

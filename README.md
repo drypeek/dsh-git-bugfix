@@ -42,13 +42,13 @@
 
 ### 方式一：作为 DeepSeek Harness（DSH）插件
 
-环境要求：DSH `>= 0.2.2-rc.5`（`< 0.4.0-0`）、Node.js `>= 20`、Git `>= 2.36`。
+环境要求：DSH `>= 0.2.2-rc.5`（`< 0.5.0-0`）、Node.js `>= 20`、Git `>= 2.36`。
 
 - **插件市场安装（推荐）**：在 DSH 左侧栏打开 **「插件市场」**，搜索 `dsh-git-bugfix` 点击安装即可。
 - **命令行安装**：
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.6.0
+dsh plugin --profile desktop add dsh-git-bugfix@0.6.2
 ```
 
 在 DSH 里打开任意 Git 仓库会话（新会话先发一条消息），点击顶部页签栏右侧的 **「Bug 自动修复」** 即可。如果想偶尔切换到独立 Web 窗口，在插件「设置」里点 **「创建独立工作台桌面快捷方式」** 就行（两边共用同一个 `<仓库>/.dsh-git-bugfix/state.json`，不过同一时间不要在两边同时点同一个仓库的修复）。

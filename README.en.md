@@ -42,13 +42,13 @@ Most projects do not live entirely inside GitHub Issues and cloud PRs:
 
 ### Option 1: DeepSeek Harness (DSH) Plugin
 
-Requires DSH `>= 0.2.2-rc.5` (`< 0.4.0-0`), Node.js `>= 20`, and Git `>= 2.36`.
+Requires DSH `>= 0.2.2-rc.5` (`< 0.5.0-0`), Node.js `>= 20`, and Git `>= 2.36`.
 
 - **Plugin Marketplace (recommended)**: open **Plugin Marketplace** in the DSH sidebar, search for `dsh-git-bugfix`, and install it.
 - **CLI install**:
 
 ```bash
-dsh plugin --profile desktop add dsh-git-bugfix@0.6.0
+dsh plugin --profile desktop add dsh-git-bugfix@0.6.2
 ```
 
 Open any Git repo session in DSH (send one message first in a new session) and click **Auto Bug Fix** in the conversation tab bar. You can also click **Create Standalone Desktop Shortcut** inside **Settings** to open the same repo data in the standalone Web window (just avoid running active fixes in both UIs on the same repo at the exact same time).
